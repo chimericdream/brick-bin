@@ -293,10 +293,10 @@ describe('reconcilePull', () => {
   });
 });
 
-describe('settleUncertain', () => {
-  const uncertain = (copyId: string, over: Partial<SyncRow> = {}) =>
-    row(copyId, { beItemId: null, status: 'uncertain', ...over });
+const uncertain = (copyId: string, over: Partial<SyncRow> = {}) =>
+  row(copyId, { beItemId: null, status: 'uncertain', ...over });
 
+describe('settleUncertain', () => {
   it('adopts as many unknown copies as it expected, lowest id first', () => {
     const s = settleUncertain(
       [uncertain('a'), uncertain('b')],
