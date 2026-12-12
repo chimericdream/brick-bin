@@ -828,6 +828,21 @@ export const beSettings = pgTable('be_settings', {
     .references(() => households.id, { onDelete: 'cascade' }),
   /** What to do with copies in BrickEconomy that Brick Bin did not add. */
   unknownCopies: beUnknownCopies('unknown_copies').notNull().default('leave'),
+  /** The latest collection pull: when, whether it held copies of ours, and the copies that were not. */
+  lastPullAt: timestamp('last_pull_at', { withTimezone: true }),
+  lastPullConfirmsOurs: boolean('last_pull_confirms_ours').notNull().default(false),
+  lastPullUnknown: jsonb('last_pull_unknown')
+    .$type<
+      {
+        itemId: number | null;
+        setNumber: string;
+        condition: string | null;
+        valueCents: number | null;
+        retired: boolean | null;
+      }[]
+    >()
+    .notNull()
+    .default([]),
   ...authorship(),
   ...stamps(),
 });

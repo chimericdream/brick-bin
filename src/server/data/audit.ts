@@ -15,7 +15,9 @@ export type AuditEntity =
   | 'theme'
   | 'tag'
   | 'user'
-  | 'catalog_run';
+  | 'catalog_run'
+  | 'be_run'
+  | 'be_settings';
 
 export type AuditAction = 'create' | 'update' | 'delete';
 
