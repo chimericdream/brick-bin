@@ -1,9 +1,11 @@
-import { and, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 
+import type { SetValues } from '../brickeconomy/client';
 import { beCondition, isBeCondition, type BeCondition } from '../brickeconomy/condition';
 import type { DesiredCopy, PulledCopy, SyncRow, UnknownMode } from '../brickeconomy/plan';
+import type { RefreshCandidate } from '../brickeconomy/rotation';
 import type { Db } from '../db/client';
-import { beCopySync, beRuns, beSettings, brands, copies, sets } from '../db/schema';
+import { beCopySync, beRuns, beSettings, brands, copies, setValues, sets } from '../db/schema';
 import { recordAudit } from './audit';
 import type { DataContext } from './context';
 import { openMissingByCopy } from './missing';
@@ -569,4 +571,124 @@ export async function markInterruptedBeRuns(db: Db, now = new Date()): Promise<n
     .where(eq(beRuns.status, 'running'))
     .returning({ id: beRuns.id });
   return rows.length;
+}
+
+// ---------------------------------------------------------------------------
+// Single-set lookups (the fallback for sets the collection pull does not value)
+// ---------------------------------------------------------------------------
+
+export interface RefreshCandidateRow extends RefreshCandidate {
+  /** The number to ask BrickEconomy for. */
+  beSetNumber: string;
+}
+
+/**
+ * Sets with at least one live copy in a LEGO brand and a number BrickEconomy can look up, with
+ * what the last lookup said. A set whose copies the pull already values is marked so the rotation
+ * skips it.
+ */
+export async function listRefreshCandidates(ctx: DataContext): Promise<RefreshCandidateRow[]> {
+  assertAdmin(ctx);
+  const [setRows, copyRows, syncRows, valueRows] = await Promise.all([
+    ctx.db
+      .select({ id: sets.id, name: sets.name, setNumber: sets.setNumber, rbSetNum: sets.rbSetNum })
+      .from(sets)
+      .innerJoin(brands, eq(brands.id, sets.brandId))
+      .where(
+        and(eq(sets.householdId, ctx.householdId), isNull(sets.deletedAt), eq(brands.isLego, true)),
+      ),
+    ctx.db
+      .select({ id: copies.id, setId: copies.setId })
+      .from(copies)
+      .where(and(eq(copies.householdId, ctx.householdId), isNull(copies.deletedAt))),
+    listSyncRows(ctx),
+    ctx.db.select().from(setValues).where(eq(setValues.householdId, ctx.householdId)),
+  ]);
+  const copiesBySet = new Map<string, string[]>();
+  for (const c of copyRows) copiesBySet.set(c.setId, [...(copiesBySet.get(c.setId) ?? []), c.id]);
+  const syncByCopy = new Map(syncRows.flatMap((r) => (r.copyId ? [[r.copyId, r] as const] : [])));
+  const valueBySet = new Map(valueRows.map((v) => [v.setId, v]));
+
+  const out: RefreshCandidateRow[] = [];
+  for (const s of setRows) {
+    const ids = copiesBySet.get(s.id) ?? [];
+    const beSetNumber = beSetNumberFor(s);
+    if (ids.length === 0 || !beSetNumber) continue;
+    const v = valueBySet.get(s.id);
+    out.push({
+      setId: s.id,
+      name: s.name,
+      beSetNumber,
+      status: v?.status ?? null,
+      fetchedAt: v?.fetchedAt ?? null,
+      lastAttemptAt: v?.lastAttemptAt ?? null,
+      valuedByPull: ids.every((id) => {
+        const r = syncByCopy.get(id);
+        return r !== undefined && r.beItemId !== null && r.beValueCents !== null;
+      }),
+    });
+  }
+  return out;
+}
+
+/** A lookup worked: keep the values it returned. */
+export async function recordLookup(
+  ctx: DataContext,
+  input: { setId: string; beSetNumber: string; values: SetValues; now: Date },
+): Promise<void> {
+  assertAdmin(ctx);
+  const v = input.values;
+  const row = {
+    householdId: ctx.householdId,
+    setId: input.setId,
+    beSetNumber: input.beSetNumber,
+    status: 'ok' as const,
+    fetchedAt: input.now,
+    lastAttemptAt: input.now,
+    lastError: null,
+    valueNewCents: v.valueNewCents,
+    valueUsedCents: v.valueUsedCents,
+    valueUsedLowCents: v.valueUsedLowCents,
+    valueUsedHighCents: v.valueUsedHighCents,
+    retired: v.retired,
+    retiredDate: v.retiredDate,
+    retailPriceUsCents: v.retailPriceUsCents,
+    updatedAt: input.now,
+  };
+  await ctx.db
+    .insert(setValues)
+    .values(row)
+    .onConflictDoUpdate({ target: [setValues.householdId, setValues.setId], set: row });
+}
+
+/** A lookup failed. Whatever an earlier lookup returned stays, so the last good values still show. */
+export async function recordLookupFailed(
+  ctx: DataContext,
+  input: {
+    setId: string;
+    beSetNumber: string;
+    status: 'not_found' | 'error';
+    error: string;
+    now: Date;
+  },
+): Promise<void> {
+  assertAdmin(ctx);
+  const failure = {
+    status: input.status,
+    lastAttemptAt: input.now,
+    lastError: input.error.slice(0, 500),
+    updatedAt: input.now,
+  };
+  await ctx.db
+    .insert(setValues)
+    .values({
+      householdId: ctx.householdId,
+      setId: input.setId,
+      beSetNumber: input.beSetNumber,
+      ...failure,
+    })
+    .onConflictDoUpdate({
+      target: [setValues.householdId, setValues.setId],
+      set: { ...failure, beSetNumber: input.beSetNumber },
+    });
 }

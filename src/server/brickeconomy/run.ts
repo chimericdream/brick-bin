@@ -88,7 +88,7 @@ export interface RunDeps {
 }
 
 /** Ends a run early with a status and a message a person can act on. */
-class StopRun extends Error {
+export class StopRun extends Error {
   constructor(
     public status: 'failed' | 'stopped_quota',
     message: string,
@@ -97,7 +97,22 @@ class StopRun extends Error {
   }
 }
 
-const realSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+export const realSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+/** Retries once when BrickEconomy says we are going too fast; a second time ends the run. */
+export const withRateRetry =
+  (sleep: (ms: number) => Promise<void>) =>
+  async <T>(fn: () => Promise<T>): Promise<T> => {
+    try {
+      return await fn();
+    } catch (e) {
+      if (e instanceof BrickEconomyError && e.kind === 'rate') {
+        await sleep((e.retryAfterSeconds ?? 60) * 1000);
+        return fn();
+      }
+      throw e;
+    }
+  };
 
 /** Stats a run keeps, and saves as it goes. */
 interface Stats {
@@ -144,18 +159,7 @@ export async function runSync(ctx: DataContext, runId: string, deps: RunDeps): P
     error: null,
   };
 
-  /** One retry when BrickEconomy says we are going too fast; a second time ends the run. */
-  const attempt = async <T>(fn: () => Promise<T>): Promise<T> => {
-    try {
-      return await fn();
-    } catch (e) {
-      if (e instanceof BrickEconomyError && e.kind === 'rate') {
-        await sleep((e.retryAfterSeconds ?? 60) * 1000);
-        return fn();
-      }
-      throw e;
-    }
-  };
+  const attempt = withRateRetry(sleep);
 
   let unknown: PulledCopy[] = [];
   let confirmsOurs = false;
@@ -399,7 +403,7 @@ export async function runSync(ctx: DataContext, runId: string, deps: RunDeps): P
       };
     }
   } catch (e) {
-    outcome = describe(e);
+    outcome = describeFailure(e);
   }
 
   try {
@@ -412,7 +416,7 @@ export async function runSync(ctx: DataContext, runId: string, deps: RunDeps): P
 }
 
 /** What a failure means for the run, in words a person can act on. */
-function describe(e: unknown): { status: 'failed' | 'stopped_quota'; error: string } {
+export function describeFailure(e: unknown): { status: 'failed' | 'stopped_quota'; error: string } {
   if (e instanceof StopRun) return { status: e.status, error: e.message };
   if (e instanceof BrickEconomyError) {
     switch (e.kind) {
