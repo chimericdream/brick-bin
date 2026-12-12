@@ -39,15 +39,17 @@ toward your daily quota". Asking again for the same set inside 24 hours wastes a
 | Endpoint                                                                                             | Returns / does                                                                                                | Costs quota | Use here                |
 | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- | ----------- | ----------------------- |
 | `GET usage`                                                                                          | quota, used, remaining, reset time, `writes_enabled`                                                          | no          | **yes**, the budget     |
-| `POST collection/sets/add`                                                                           | adds `quantity` (1 to 100) copies of one set, each with its own `item_id`, returned in `item_ids`             | unconfirmed | **yes**, push           |
-| `POST collection/sets/update`                                                                        | changes fields of one copy (by `item_id`)                                                                     | unconfirmed | **yes**, push           |
-| `POST collection/sets/remove`                                                                        | removes one copy (by `item_id`)                                                                               | unconfirmed | **yes**, push           |
+| `POST collection/sets/add`                                                                           | adds `quantity` (1 to 100) copies of one set, each with its own `item_id`, returned in `item_ids`             | yes (1)     | **yes**, push           |
+| `POST collection/sets/update`                                                                        | changes fields of one copy (by `item_id`)                                                                     | yes (1)     | **yes**, push           |
+| `POST collection/sets/remove`                                                                        | removes one copy (by `item_id`) or `quantity` detail-less copies                                              | yes (1)     | **yes**, push           |
 | `GET collection/sets`                                                                                | **every copy in the account**: `set_number`, `condition`, `current_value`, `retired`, `item_id`, and more     | yes (1)     | **yes**, the daily pull |
 | `GET set/{number}`                                                                                   | one set: new and used values, retail price, retired state (and forecast, growth, price events we do not keep) | yes         | **yes**, fallback       |
 | `collection/minifigs`, `collection/summary`, `wanted/*`, `salesledger`, minifig and search endpoints | the account's own figures, minifigs, wanted lists, search results                                             | yes         | no                      |
 
-"Unconfirmed" means the page only says that `usage` is free. Whether writes spend quota is a spike
-question (section 9).
+**Measured in the spike (2026-12-12): every call costs 1, and only `usage` is free.** That includes
+adds, updates, removes, a failed `set/{n}` lookup (`UnknownObject`), and a `collection/sets` pull of an
+empty collection (`404 UserNotActiveError`). The response carries no rate-limit headers, so `/usage`
+is the only way to know the balance.
 
 Facts that shape the design:
 
@@ -90,7 +92,8 @@ Facts that shape the design:
    "Refresh now" on one set. Those use the stalest-first rotation in section 5.
 6. **No wishlists.** Only owned copies are sent.
 7. **A copy's displayed value is derived at read time** (section 6). Your own number wins, and
-   nothing is written into a copy. Non-sealed copies fall back to `0.67 ×` the new-in-box price.
+   nothing is written into a copy. Non-sealed copies fall back to `0.75 ×` the new-in-box price
+   (raised from 0.67 on 2026-12-12 to sit nearer BrickEconomy's own used discount).
 8. **API key from the environment** (`BRICKECONOMY_API_KEY`). It is the household's own Premium key:
    never in the database, never in `audit_log` (add to `NEVER_LOG`), never in the image or the repo,
    never sent to the browser.
@@ -150,7 +153,9 @@ BrickEconomy removed it makes a new pending add.
    `writes_enabled` is false ("Switch on write access in your BrickEconomy API profile").
 2. **Budget** = `usage.remaining - RESERVE` (10), minus 2 held back for the pulls.
 3. **Opening pull**: one `GET collection/sets`, skipped when nothing has changed since the last pull
-   and it is under an hour old. Matched to our rows by `item_id` it gives each copy's
+   and it is under an hour old, and skipped on the very first sync when nothing has been pushed
+   (it would cost a call to learn an empty account is empty). A `404 UserNotActiveError` from a pull
+   means "the collection is empty", not a failure. Matched to our rows by `item_id` it gives each copy's
    `current_value` and `retired`, stored on the sync row. It also reconciles:
    - a sync row whose `item_id` is not in the response (someone deleted it at BrickEconomy) is
      shown as "Missing at BrickEconomy: will be added again" and becomes a pending add;
@@ -202,6 +207,8 @@ there before you started syncing.
 Safeguards for Delete, because it deletes data in your BrickEconomy account (including a price paid,
 dates and notes that Brick Bin never saw) and cannot be undone from here:
 
+0. A copy without details appears in the pull as `condition: "new"` with no `item_id` (spike), so
+   the list labels it "no details" instead of trusting that condition.
 1. **Default is Leave.** Switching to Delete asks for a confirmation that says what it does and shows
    how many unknown copies exist right now.
 2. **You can always see the list first.** The pending page shows every unknown copy (set, condition,
@@ -274,22 +281,24 @@ returns `{ cents, source } | null`. The **new-in-box price** `N` is `set_values.
 when we have one, else the set's retail price (`sets.retail_price_cents`, else
 `set_values.retail_price_us_cents`), else nothing.
 
-| #   | Condition                                                                                                                                 | Value              | Label shown beside it                                         |
-| --- | ----------------------------------------------------------------------------------------------------------------------------------------- | ------------------ | ------------------------------------------------------------- |
-| 1   | The copy has its own `estimated_value_cents`                                                                                              | that number        | "Your value" (with the existing date)                         |
-| 2   | The copy is synced, its sent condition matches its current one, a pulled value exists, **and** it was sent as `new` or the set is retired | `be_value_cents`   | "BrickEconomy"                                                |
-| 3   | Sealed, and `N` is known                                                                                                                  | `N`                | "BrickEconomy, new", or "Retail price" if `N` fell back to it |
-| 4   | Not sealed, and BrickEconomy gave `value_used` (fallback lookup)                                                                          | `value_used_cents` | "BrickEconomy, used"                                          |
-| 5   | Not sealed, and `N` is known                                                                                                              | `round(0.67 × N)`  | "Estimated at 67% of new"                                     |
-| 6   | Anything else                                                                                                                             | none               | "Not valued"                                                  |
+| #   | Condition                                                                                 | Value              | Label shown beside it                                         |
+| --- | ----------------------------------------------------------------------------------------- | ------------------ | ------------------------------------------------------------- |
+| 1   | The copy has its own `estimated_value_cents`                                              | that number        | "Your value" (with the existing date)                         |
+| 2   | The copy is synced, its sent condition matches its current one, and a pulled value exists | `be_value_cents`   | "BrickEconomy"                                                |
+| 3   | Sealed, and `N` is known                                                                  | `N`                | "BrickEconomy, new", or "Retail price" if `N` fell back to it |
+| 4   | Not sealed, and BrickEconomy gave `value_used` (fallback lookup)                          | `value_used_cents` | "BrickEconomy, used"                                          |
+| 5   | Not sealed, and `N` is known                                                              | `round(0.75 × N)`  | "Estimated at 75% of new"                                     |
+| 6   | Anything else                                                                             | none               | "Not valued"                                                  |
 
 A sealed copy BrickEconomy does not know (off-brand) is valued at its retail price if one is
-specified, else "Not valued". The 0.67 ratio is one constant (`USED_FALLBACK_RATIO`).
+specified, else "Not valued". The 0.75 ratio is one constant (`USED_FALLBACK_RATIO`).
 
-The guard in row 2 ("sent as `new` or the set is retired") exists because BrickEconomy documents
-used values for retired sets only. For a used copy of a set still at retail, the pulled number may
-simply be the new price, which would bypass your 0.67 rule. The spike decides whether the guard
-stays (section 9).
+**Row 2 uses BrickEconomy's own number for used copies too** (spike, 2026-12-12; decided
+2026-12-12). The `set/{n}` endpoint gives no used value for a set still at retail, but the pull does
+value a used copy of one (about 83% to 88% of the new value in the three samples we saw). So the
+fallback ratio in row 5 only applies where BrickEconomy has given no number: copies not synced yet,
+sets BrickEconomy does not know, and off-brand sets. The ratio is 0.75 (it began as 0.67 and was
+raised to sit nearer BrickEconomy's average).
 
 The one function feeds every surface: the copy cards on `src/app/(app)/sets/[id]/page.tsx`, the
 collection totals in `src/server/data/collection.ts`, the sort by value in
@@ -300,7 +309,7 @@ collection totals in `src/server/data/collection.ts`, the sort by value in
   value" block shows new, used and "as of 3 days ago", with a "Refresh now" button. A "Freeze this
   value" button copies the displayed value into `estimated_value_cents` and sets `valued_on`.
 - **Collection page**: totals use the derived value and say how much is derived ("42 of 60 copies
-  valued: 18 yours, 24 from BrickEconomy, 15 at 67% of new"). The stale list now means your own
+  valued: 18 yours, 24 from BrickEconomy, 15 at 75% of new"). The stale list now means your own
   numbers older than a year, plus copies that are "Not valued".
 - **Restricted profiles** get none of it: the data layer returns no values, not a hidden element.
 - **Attribution**: wherever a BrickEconomy number appears, plain text "Values from BrickEconomy"
@@ -356,25 +365,37 @@ section 9: design first), in the existing "Sorted by state" system.
   (the routes check the role like `requireAdminApi`). Tests assert a restricted viewer never receives a
   value or a sync state, and that the key never appears in any response, audit row or log line.
 - New env vars (add to `.env.example`): `BRICKECONOMY_API_KEY` (unset hides the integration; the
-  retail-price and 0.67 rules still work), `BRICKECONOMY_BASE_URL` (default
+  retail-price and 0.75 rules still work), `BRICKECONOMY_BASE_URL` (default
   `https://www.brickeconomy.com/api/v1`, e2e points it at a mock; `http` is allowed only for
   loopback, as `REBRICKABLE_ALLOWED_ORIGINS` does). The reserve, ages, spacing, cooldowns and the
-  0.67 ratio are constants in code.
+  0.75 ratio are constants in code.
 
 ## 9. Build order
 
-1. **Spike (needs the real key; writes to your BrickEconomy account, so we agree the steps first).**
-   - `usage`, `writes_enabled`, then one `set/{n}`, an unknown number and an off-brand number,
-     reading `usage` between calls to learn which spend quota.
-   - Add one throwaway set as `new`, update it to `used_complete`, `collection/sets` to see the
-     returned fields and values, then remove it. Does a write spend quota? What does `current_value`
-     return for a used copy of a set still at retail, and for a retired one?
-   - What does a bad variation number return? What does `collection/sets` return when empty (the docs
-     say `UserNotActiveError` with a 404)?
-   - Add one copy **without** details, confirm the pull lists it without an `item_id`, and remove it
-     with `quantity` (the unknown-copy path, 3.6). Confirm that `remove` with `quantity` leaves a
-     copy that has details alone.
-   - Write **synthetic** fixtures from the documented field names; never commit real responses.
+1. **Spike: done 2026-12-12.** It used 37 of that day's 100 calls and left the BrickEconomy
+   collection empty again (a final pull returned the empty-collection 404). The raw log stays in a
+   scratch folder outside the repo and is never committed. Findings, which section 3, 6 and 11 already
+   reflect:
+   - **Every call costs 1 quota unit**, including writes, failed lookups and the empty-collection 404. `usage` is free and always accurate; `writes_enabled` flipped from false to true when the
+     profile switch was turned on.
+   - **Bad numbers all look alike.** An unknown number, a bad variation (`10236-9`) and an
+     off-brand-style number (`C61042W`) each returned `400 UnknownObject`. A bare `10236` works and
+     comes back as `10236-1`, so we can store the normalized number.
+   - **Writes behave as documented.** `add` with `quantity: 2` returned two `item_ids` for one call;
+     `update` returned the `item_id`; every write response carries `owned`; ids are not consecutive.
+   - **A copy without details** (add with no condition) has no `item_id` in the pull, and shows
+     `condition: "new"` and a `paid_price` equal to the retail price. `remove` with `quantity: 1`
+     removed exactly that copy (owned 3 to 2) and the copies with details survived, so the unknown-copy
+     path in 3.6 works as designed.
+   - **What a copy is worth.** For the retired Ewok Village, `used_as_new`, `used_complete` and
+     `used_incomplete` all came back at the same value (the same figure, equal to the set's used value).
+     Only new versus used changes the number; the three used conditions are bookkeeping. For sets
+     still at retail the pull does give a used value, at a discount, about 12% to 17% below new (three sets sampled). The
+     `set/{n}` endpoint gives no used value for such a set (confirmed for 75192-1).
+   - The pull returns `retired` per copy, and top-level totals we ignore. `periods` was empty for a
+     fresh account.
+   - Still to do for the first real build: **synthetic** fixtures written from the field names above.
+     Never commit real responses.
 2. **Value rule, no network.** `src/lib/value.ts` with tests for every row of section 6 and the
    SQL/TypeScript agreement, wired into the set page, collection page and library sort. Useful on its
    own, with no API call.
@@ -420,8 +441,7 @@ it later is a new decision, and the point at which to ask them.
 
 ## 11. Open questions
 
-None blocking. Decided: condition mapping (2026-12-12), no email to BrickEconomy (2026-12-12), the
-unknown-copies setting (3.6). The Premium account and API key exist. What is left is the **spike
-outcomes** that may change section 6: whether a write costs quota, and what BrickEconomy returns as
-the value of a used copy of a set still at retail. The key is needed for the spike and goes through
-the secret prompt.
+None. Decided: condition mapping, kept four-way after the spike showed the three used conditions
+are valued alike (2026-12-12); no email to BrickEconomy (2026-12-12); the unknown-copies setting
+(3.6); BrickEconomy's per-copy number wins over the fallback ratio, and the fallback is 0.75
+(2026-12-12). The spike is done (section 9).
