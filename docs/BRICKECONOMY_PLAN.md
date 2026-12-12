@@ -413,7 +413,11 @@ section 9: design first), in the existing "Sorted by state" system.
    `GET /api/brickeconomy/status`, and the startup clean-up of interrupted runs. Still to do: the
    BrickEconomy mock for Playwright (it needs Postgres, which was not available when this was
    built), to be added with the pages in step 6 so there is something to drive.
-5. **Design review** of Settings > BrickEconomy and the copy-card badge.
+5. **Design review** of Settings > BrickEconomy and the copy-card badge. **Mockups drawn
+   2026-12-12, awaiting review**, in `docs/design/brick-bin/mockups/`: `settings-brickeconomy.html`
+   (the page), `-sync.html` and `-sync-delete.html` (the confirm dialogs), `-running.html`,
+   `-off.html` (no key), `-badges.html` (badge wording) and `set-brickeconomy.html` (market-value
+   block, value labels, sync line on each copy card).
 6. **Pages.** Settings > BrickEconomy with the pending list, set-page badges and market-value block,
    labels, attribution, collection page additions.
 
