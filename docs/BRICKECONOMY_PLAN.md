@@ -1,13 +1,19 @@
-# BrickEconomy value integration: plan
+# BrickEconomy integration: plan
 
-Status: proposal, revised 2026-12-11 after reading both the API reference and the Terms of Service
+Status: proposal, revised 2026-12-11 after reading the API reference and the Terms of Service
 (updated 10/11/2026 on their site). Not started. Both pages return 403 to automated fetches, so they
 were saved from a browser and read from those copies.
 
-Goal: show what a household's sets are worth, using BrickEconomy's numbers where we have them,
-within a hard limit of 100 API calls a day, and without breaking `docs/PLAN.md` rule 6 ("No
-background downloading"). Everything stays in Brick Bin: nothing is sent to BrickEconomy except a set
-number.
+Goal: show what a household's LEGO sets are worth, using BrickEconomy's numbers, within a hard limit
+of 100 API calls a day, without breaking `docs/PLAN.md` rule 6 ("No background downloading"), and
+with a clear on-screen list of everything that has not yet been sent to BrickEconomy.
+
+**The approach in one paragraph.** Brick Bin is the source of truth. An admin presses **Sync**; the
+server pushes the LEGO copies that BrickEconomy does not have yet (or has wrong) into the
+household's BrickEconomy collection, sending only a set number, a quantity and a condition. Then it
+makes **one** `collection/sets` call that returns a value for every copy at once. The daily quota
+only limits the initial push and later changes; a day's refresh costs one call. Single-set lookups
+(`set/{number}`) stay as a fallback. Wishlists are not sent. A page lists every pending change.
 
 ## 1. What the API gives us
 
@@ -15,260 +21,407 @@ Base URL `https://www.brickeconomy.com/api/v1/`. Every request needs three heade
 `Accept: application/json` and a `User-Agent` (a request without a User-Agent "can be refused
 before it reaches the API"). Responses are `{ "data": ... }`; errors are
 `{ "error": "<Code>", "message"?: "..." }`. Nodes are often missing, so every field is optional in
-the zod schema.
+the zod schemas.
 
 **Quota.** 100 requests a day per API key, reset at 00:00 UTC. At the limit every request returns
 `429 QuotaExceededError`. `GET /usage` returns `{ quota, used_today, remaining, resets_at,
 writes_enabled }`, **does not count toward the quota and still answers when the quota is used up**.
-So we never need to keep our own call counter: ask `/usage`.
+So we keep no call counter of our own: ask `/usage`. `writes_enabled` tells us whether the key may
+change the collection (switched on in the API profile page; changing the key switches it off).
 
-**Per-minute limits.** Set lookups fall under "all other endpoints": 30 a minute. Going over
-returns `429 TooManyRequestsError` with `Retry-After: 60`, and that does not count toward the daily
-quota. A 100-call run therefore needs at least 2 s between calls (about 4 minutes).
+**Per-minute limits.** Calls that change the collection: 60 a minute. Everything else we use,
+including `set/{number}` and `collection/sets`: 30 a minute. Going over returns `429
+TooManyRequestsError` with `Retry-After: 60`, which does not count toward the daily quota.
 
 **Caching.** Set responses are cached by BrickEconomy for 24 hours, and "each call still counts
-toward your daily quota". Asking again for the same set inside 24 hours returns the same data and
-wastes a call, so 24 hours is our minimum refetch age.
+toward your daily quota". Asking again for the same set inside 24 hours wastes a call.
 
-| Endpoint                                                                                      | Returns                                                                                          | Costs quota  | Use here                                          |
-| --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ | ------------ | ------------------------------------------------- |
-| `GET usage`                                                                                   | quota, used, remaining, reset time                                                               | no           | **yes**, the budget                               |
-| `GET set/{number}`                                                                            | one set: values, retail prices, retired state, forecast, growth, price events, "market momentum" | yes          | **yes**, the whole feature                        |
-| `GET minifig/{number}`, `GET search/sets`, `GET search/minifigs`                              | minifig value; search results with no values (sets can be found by UPC/EAN)                      | presumably   | no (section 6)                                    |
-| `GET collection/sets`, `collection/minifigs`, `collection/summary`, `wanted/*`, `salesledger` | the BrickEconomy **account's own** collection, wanted lists and sales                            | yes (1 each) | no: the household's collection lives in Brick Bin |
-| `POST collection/*`, `POST wanted/*`                                                          | change the BrickEconomy account; write access must be switched on; one object per request        | yes          | **never** (section 6)                             |
+| Endpoint                                                                                             | Returns / does                                                                                                | Costs quota | Use here                |
+| ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- | ----------- | ----------------------- |
+| `GET usage`                                                                                          | quota, used, remaining, reset time, `writes_enabled`                                                          | no          | **yes**, the budget     |
+| `POST collection/sets/add`                                                                           | adds `quantity` (1 to 100) copies of one set, each with its own `item_id`, returned in `item_ids`             | unconfirmed | **yes**, push           |
+| `POST collection/sets/update`                                                                        | changes fields of one copy (by `item_id`)                                                                     | unconfirmed | **yes**, push           |
+| `POST collection/sets/remove`                                                                        | removes one copy (by `item_id`)                                                                               | unconfirmed | **yes**, push           |
+| `GET collection/sets`                                                                                | **every copy in the account**: `set_number`, `condition`, `current_value`, `retired`, `item_id`, and more     | yes (1)     | **yes**, the daily pull |
+| `GET set/{number}`                                                                                   | one set: new and used values, retail price, retired state (and forecast, growth, price events we do not keep) | yes         | **yes**, fallback       |
+| `collection/minifigs`, `collection/summary`, `wanted/*`, `salesledger`, minifig and search endpoints | the account's own figures, minifigs, wanted lists, search results                                             | yes         | no                      |
 
-"Presumably" means the page only says that `usage` is free. Confirm in the spike (section 8).
+"Unconfirmed" means the page only says that `usage` is free. Whether writes spend quota is a spike
+question (section 9).
 
-`GET set/{number}` accepts `10236` or `10236-1`, but "when a set has more than one variation, the
-variation number is required". The fields we use, all optional except `retired`:
+Facts that shape the design:
 
-- `current_value_new`: sealed. For a retired set the estimated market value; for a set still at
-  retail the market price if there is one, else the retail price.
-- `current_value_used`, `current_value_used_low`, `current_value_used_high`: a complete used set.
-  **Retired sets only**, and only when known.
-- `retired`, `retired_date`, `retail_price_us`.
-
-We read but do **not** store the forecasts, growth, `price_events_new` or `market_momentum` (section
-9 says why). Values are decimals (`604.61`); we store integer cents (`Math.round(value * 100)`). Brick
-Bin is USD-only (PLAN.md 6.6), so we never send `?currency=`.
-
-Errors that matter: `400 UnknownObject` (set number not found, and the likely answer for an
-off-brand number), `401 WrongCredentialsError` / `AuthenticationRequiredError`, `403`, `429` (two
-kinds), and 5xx.
-
-**Scope.** LEGO sets only. Off-brand sets (Mould King, CaDA and so on) cannot be valued here and
-stay manual (or fall back to the retail-price rule below).
+- A copy only has an `item_id` once it has a detail (condition is one). **Everything we add carries
+  a condition, so every copy we push has an `item_id`.** `add` with `quantity: 3` and a condition
+  creates 3 copies, each with its own id, so three identical boxes cost one call.
+- `update` and `remove` need `item_id` when more than one copy exists, so we store each id.
+- A copy in the account **without** details has no `item_id`. We never create those, so any pulled
+  copy without an `item_id` is not ours. `remove` can take `quantity` to remove that many
+  detail-less copies of a set, which never touches ours.
+- Condition values: `new`, `used_as_new`, `used_complete`, `used_incomplete`. Other detail fields
+  (`paid_price`, `acquired_date`, `notes`, `collection`) are optional, and **we send none of them**.
+- `set/{number}` takes `10236` or `10236-1`; "when a set has more than one variation, the variation
+  number is required". Values are decimals (`604.61`); we store integer cents. USD only (never send
+  `?currency=`).
+- `current_value_used*` and the forecasts exist for **retired sets only**. We keep `current_value_new`,
+  `current_value_used`, `retired` and `retail_price_us`, and do not keep forecasts, growth, price
+  events or "market momentum".
+- Errors that matter: `400 UnknownObject` (number not found), `400 GeneralError` (the docs say that
+  after a failed write "request your collection before sending it again, since part of the change
+  may have been made"), `401` (bad key), `403 ForbiddenError` (write access off), `409 ConflictError`,
+  `429` (two kinds), 5xx.
+- Everything is LEGO sets and minifigs only. Off-brand sets are never sent.
 
 ## 2. Decisions
 
-1. **Button-driven, not scheduled.** An admin presses **Refresh values**; the server spends today's
-   remaining calls on the stalest sets and stops. Nothing runs on a timer, so rule 6 stands and no
-   exception is needed.
-2. **`/usage` is the source of truth for the budget.** No local call ledger.
-3. **BrickEconomy values live on the set** (`set_values`), because BrickEconomy values a set.
-   **Nothing is written into a copy.** A copy's value shown on screen is _derived at read time_
-   (section 5). Your own number always wins, and nothing is ever overwritten.
-4. **Every copy that is not sealed is worth `0.67 ×` the new-in-box price** when neither you nor
-   BrickEconomy has given a used value (decided 2026-12-11). The new-in-box price is BrickEconomy's
-   `current_value_new` (the market value, so Ewok Village is $604.61 and the fallback is $405), or,
-   when we have none, the set's retail price. The ratio is one constant in code
-   (`USED_FALLBACK_RATIO` in `src/lib/value.ts`), easy to turn into a household setting later. Without
-   an API key or a refresh the rule still works from the retail price.
-5. **API key from the environment** (`BRICKECONOMY_API_KEY`). It is the household's own Premium
-   key: never in the database, never in `audit_log` (add to `NEVER_LOG`), never in the image or the
-   repo, never sent to the browser.
-6. **USD and cents only.**
-7. **LEGO-brand sets only** (`brands.is_lego`). Anything else is skipped, not counted as an error.
-8. **Store only what we show.** Latest new / used values, retired state and retail price. No
-   forecasts, growth, price events or history for now (section 9).
+1. **Brick Bin is the source of truth; the flow is one-way.** We push; BrickEconomy never changes a
+   Brick Bin copy. From the pull we keep only values and a "still there" check. We never read back
+   price paid, dates or notes. (Decided 2026-12-11.) Copies we did not create are handled by the
+   setting in decision 10.
+2. **Send the bare minimum:** `set_number`, `quantity` and `condition`. No price paid, acquired date,
+   notes, named collection, owner, location or anything else.
+3. **Pending changes are derived, not tracked.** We compare what each copy should look like in
+   BrickEconomy (from its current state) with a record of what we last sent. There is no "dirty"
+   flag to keep up to date in every copy mutation, so nothing can be missed, and the pending page
+   is always right.
+4. **A person presses a button.** **Sync** spends today's remaining budget on pending changes, then
+   makes one pull. Nothing runs on a timer, so rule 6 stands.
+5. **`set/{number}` stays as a fallback** for sets that are not synced yet, were not found, or a
+   "Refresh now" on one set. Those use the stalest-first rotation in section 5.
+6. **No wishlists.** Only owned copies are sent.
+7. **A copy's displayed value is derived at read time** (section 6). Your own number wins, and
+   nothing is written into a copy. Non-sealed copies fall back to `0.67 ×` the new-in-box price.
+8. **API key from the environment** (`BRICKECONOMY_API_KEY`). It is the household's own Premium key:
+   never in the database, never in `audit_log` (add to `NEVER_LOG`), never in the image or the repo,
+   never sent to the browser.
+9. **USD and cents only. LEGO-brand sets only** (`brands.is_lego`).
+10. **A setting decides what happens to copies in BrickEconomy that Brick Bin did not add**
+    ("unknown copies"), with two choices (decided 2026-12-12): **Leave them alone** (the default) or
+    **Delete them from BrickEconomy**. Details and safeguards are in 3.6.
+11. **No email to BrickEconomy.** The API is being used for what it is documented to do. Revisit
+    only if value history is added later (section 10).
 
-## 3. Data model (one new migration; never edit `drizzle/`)
+## 3. How sync works
 
-**`set_values`**: one row per (`household_id`, `set_id`), household-scoped like every domain table.
+### 3.1 The desired state of a copy
 
-| Column                                                                                 | Notes                                                                                        |
-| -------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| `household_id`, `set_id`                                                               | unique together                                                                              |
-| `be_set_number`                                                                        | the number we asked for (`rb_set_num` if linked, else `set_number`, with `-1` added if bare) |
-| `status`                                                                               | `ok`, `not_found`, `error`                                                                   |
-| `fetched_at`                                                                           | last successful fetch                                                                        |
-| `last_attempt_at`, `last_error`                                                        | last try and its error code, for backoff                                                     |
-| `value_new_cents`, `value_used_cents`, `value_used_low_cents`, `value_used_high_cents` | null when BrickEconomy left them out                                                         |
-| `retired`, `retired_date`                                                              | drives a "Retired" / "At retail" label                                                       |
-| `retail_price_us_cents`                                                                | the fallback retail price when the set has no RRP of its own (section 5)                     |
+For each live copy of a set that is eligible, Brick Bin works out what BrickEconomy should hold:
 
-**`value_runs`**: like `catalog_runs`: `id`, `started_at`, `finished_at`, `status`
-(`running | succeeded | failed | stopped_quota`), `started_by_user_id`, counts (requested, fetched,
-not found, errors), `quota_before`, `quota_after`, `error`. A partial unique index on
-`status = 'running'` allows one run at a time. Startup marks leftovers failed (the
-`markInterruptedRuns` pattern in `src/instrumentation.ts`).
+- **Eligible**: the set's brand is LEGO, the set has a number, and the copy is not in the trash.
+  Anything else is shown as "Not sent" with the reason (off-brand, no set number, set number
+  unknown to BrickEconomy), never silently dropped.
+- **Set number** sent: `rb_set_num` if the set is linked to the catalog, otherwise `set_number`
+  (with `-1` added if it has no variation).
+- **Condition**, from build state and open missing pieces (mapping approved 2026-12-12):
 
-**`copies` and `sets` do not change.** (An earlier draft added `copies.value_source` and an
-auto-apply setting; deriving values at read time makes both unnecessary.)
+| Brick Bin copy                                                                   | Sent as           |
+| -------------------------------------------------------------------------------- | ----------------- |
+| `sealed`                                                                         | `new`             |
+| `opened` (opened, not built), no open missing pieces                             | `used_as_new`     |
+| `in_progress`, `built`, `disassembled`, no missing pieces                        | `used_complete`   |
+| `mixed` (parted into bulk bins), or any non-sealed copy with open missing pieces | `used_incomplete` |
 
-Audit: one `value_run` row per run with the counts. No per-set or per-copy rows, because a refresh
-changes no copy.
+Changing between `in_progress`, `built` and `disassembled` changes nothing sent, so it costs no
+call. Only a change of class (for example built to sealed, or a missing piece found) does.
 
-## 4. Rotation
+### 3.2 What was last sent
 
-Pure, clock-injected, unit-tested (`src/server/values/rules.ts`, in the style of
+`be_copy_sync` (section 4) holds one row per copy we have pushed: the BrickEconomy `item_id`, the
+set number and condition we sent, and when. It is written in the same transaction as the response
+that created it.
+
+### 3.3 The difference is the pending list
+
+| Pending change | When                                                                      | Call                                      |
+| -------------- | ------------------------------------------------------------------------- | ----------------------------------------- |
+| **Add**        | an eligible copy has no sync row                                          | `add` {set_number, quantity, condition}   |
+| **Update**     | the sync row's condition differs from the desired condition               | `update` {set_number, item_id, condition} |
+| **Remove**     | a sync row exists but its copy is trashed, deleted, or no longer eligible | `remove` {set_number, item_id}            |
+| **Renumber**   | the set number we last sent differs from the desired one                  | a remove, then an add (2 calls)           |
+
+Identical adds are grouped: copies with the same set number and condition become one call with
+`quantity: N`, and the returned `item_ids` are assigned to those copies (they are interchangeable).
+Restoring a trashed copy before the next sync cancels its pending removal; restoring one after
+BrickEconomy removed it makes a new pending add.
+
+### 3.4 The run
+
+1. `GET /usage`. Refuse with a clear message if the key is missing or wrong, or
+   `writes_enabled` is false ("Switch on write access in your BrickEconomy API profile").
+2. **Budget** = `usage.remaining - RESERVE` (10), minus 2 held back for the pulls.
+3. **Opening pull**: one `GET collection/sets`, skipped when nothing has changed since the last pull
+   and it is under an hour old. Matched to our rows by `item_id` it gives each copy's
+   `current_value` and `retired`, stored on the sync row. It also reconciles:
+   - a sync row whose `item_id` is not in the response (someone deleted it at BrickEconomy) is
+     shown as "Missing at BrickEconomy: will be added again" and becomes a pending add;
+   - an "uncertain" add is settled here (see the error rules below);
+   - everything else in the response with no sync row is an **unknown copy**: see 3.6.
+4. **Pushes**, in this order: **removes, updates, adds** (so wrong data is fixed before more is
+   added), then, only if the setting says Delete, the **unknown-copy removals**. At least 1.5 s
+   apart (the write limit is 60 a minute). Each response is saved in its own transaction, so a
+   crash keeps the progress. Whatever does not fit in the budget stays pending and the next run
+   continues; nothing is lost.
+5. **Closing pull**: only if this run added copies, so they get values.
+6. **Errors**:
+   - `QuotaExceededError`: stop, keep the rest pending.
+   - `TooManyRequestsError`: wait `Retry-After` once, then stop.
+   - `ForbiddenError`: stop, say write access is off.
+   - `WrongCredentialsError`: stop, say the key is wrong.
+   - `UnknownObject` on a set number: that set's rows get `not_found` and a 30-day cooldown, and the
+     run goes on. The page shows what to fix.
+   - `ConflictError` or `InvalidArgumentError`: that row gets the error text and the run goes on.
+   - **A write that may have half-worked** (`GeneralError`, a timeout, or a 5xx): never retry it
+     blindly, because a repeated `add` would create duplicates. Stop the run and mark the row
+     "uncertain". The next run starts with the pull, and for an uncertain add it adopts exactly as
+     many unknown `item_id`s of that set and condition as we expected, or leaves the row pending if
+     none appeared. Adoption happens **before** any unknown-copy removal, so a Delete setting can
+     never remove a copy we just made.
+7. `GET /usage` again; the run row records `quota_before` and `quota_after`.
+
+### 3.5 Scale
+
+Roughly 400 copies in 330 distinct (set, condition) groups means about 330 write calls for the
+first sync: four daily runs at 90 calls a day, with the pending page showing "Today: 88 calls, the
+rest tomorrow". After that, each sync is the handful of changes since last time plus one or two
+pulls.
+
+### 3.6 Unknown copies: the setting
+
+An **unknown copy** is a copy in the pulled collection that Brick Bin did not create: one with an
+`item_id` we have no row for, or one with no `item_id` at all (a copy without details). They
+usually come from adding things on the BrickEconomy site by hand, or from a collection that was
+there before you started syncing.
+
+**Settings > BrickEconomy > "Copies Brick Bin did not add"**, admins only, two choices:
+
+| Choice                         | What a sync does                                                                                                                                                                                                                                          |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Leave them alone** (default) | Nothing. They are listed on the pending page as "Not ours: left alone", and never changed, counted or valued.                                                                                                                                             |
+| **Delete them**                | Removes them from BrickEconomy, after our own pushes: one `remove` per copy with an `item_id`, and one `remove` with `quantity` per set for copies without details. Each is one call, spent from the same budget, so a large clean-up takes several days. |
+
+Safeguards for Delete, because it deletes data in your BrickEconomy account (including a price paid,
+dates and notes that Brick Bin never saw) and cannot be undone from here:
+
+1. **Default is Leave.** Switching to Delete asks for a confirmation that says what it does and shows
+   how many unknown copies exist right now.
+2. **You can always see the list first.** The pending page shows every unknown copy (set, condition,
+   `item_id`, value) in either mode. In Leave mode it says "left alone"; in Delete mode, "will be
+   removed". The Sync confirm step names the count.
+3. **Nothing is deleted unless the latest pull contains at least one of our own `item_id`s.** That
+   stops a wrong or emptied account (a different key, a reset collection) from being wiped. A sync
+   with nothing pushed yet therefore deletes nothing; deletions start once a push has been
+   confirmed by a pull.
+4. **Our own copies are never touched**: removal by `item_id` for known ids only, and removal by
+   `quantity` only reaches copies without details, which we never create.
+5. **Uncertain adds are settled first** (3.4), so a half-worked write is adopted, not deleted.
+6. **A record of what was removed**: the run keeps the set number, condition and `item_id` of each
+   unknown copy it removed (not prices or notes), shown in the run history, so you can re-add them
+   by hand.
+7. The setting change is audited (`be_settings`), like any other setting.
+
+## 4. Data model (one new migration; never edit `drizzle/`)
+
+**`be_copy_sync`**: one row per copy we have pushed.
+
+| Column                                         | Notes                                                                                                                                                                    |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `household_id`                                 |                                                                                                                                                                          |
+| `copy_id`                                      | unique, **nullable, `on delete set null`**: purging a trashed copy must not lose the item id needed to remove it at BrickEconomy; a row with no copy is a pending remove |
+| `be_item_id`                                   | bigint, from the `add` response                                                                                                                                          |
+| `sent_set_number`, `sent_condition`, `sent_at` | what we last sent                                                                                                                                                        |
+| `status`                                       | `synced`, `error`, `not_found`, `uncertain`                                                                                                                              |
+| `last_attempt_at`, `last_error`                | for the pending page and the 30-day cooldown                                                                                                                             |
+| `be_value_cents`, `be_retired`, `be_value_at`  | from the latest pull                                                                                                                                                     |
+
+**`set_values`**: for the `set/{number}` fallback, one row per (`household_id`, `set_id`):
+`be_set_number`, `status`, `fetched_at`, `last_attempt_at`, `last_error`, `value_new_cents`,
+`value_used_cents`, `value_used_low_cents`, `value_used_high_cents`, `retired`, `retired_date`,
+`retail_price_us_cents`.
+
+**`be_runs`**: like `catalog_runs`: `kind` (`sync` or `refresh`), `started_at`, `finished_at`,
+`status` (`running | succeeded | failed | stopped_quota`), `started_by_user_id`, counts (adds,
+updates, removes, unknown removed, pulls, lookups, not found, errors), `removed_unknown` (jsonb: set
+number, condition, `item_id` of each unknown copy removed), `quota_before`, `quota_after`, `error`.
+A partial unique index on `status = 'running'` allows one run at a time. Startup marks leftovers
+failed (the `markInterruptedRuns` pattern).
+
+**`be_settings`**: one row per household, created on first save; no row means the defaults.
+`household_id` (primary key), `unknown_copies` (`leave | delete`, default `leave`), authorship and
+stamps.
+
+`copies` and `sets` do not change. Audit: one `be_run` row per run with the counts, and a
+`be_settings` row when the setting changes. A sync changes no Brick Bin data, so there are no
+per-copy audit rows.
+
+## 5. Fallback: `set/{number}` rotation
+
+For sets that are not synced yet, were not found, or when someone presses "Refresh now". Pure,
+clock-injected, unit-tested (`src/server/values/rules.ts`, in the style of
 `src/server/catalog/rules.ts`).
 
-```
-planRefresh({ candidates, usage, requested, now }) -> { toFetch, skipped }
-```
+1. **Budget** = `min(requested, usage.remaining - RESERVE)`.
+2. **Candidates**: sets with a live LEGO copy that is **not synced** (synced sets are valued by the
+   pull), plus any set whose pulled value is missing.
+3. **Skip** when fetched under 24 h ago (7 days for "Refresh stale"), when `not_found` and tried
+   under 30 days ago, or when it errored under an hour ago.
+4. **Order**: never fetched first, then oldest `fetched_at`, then name.
+5. Requests are 2.5 s apart (30 a minute), each result saved in its own transaction.
 
-1. **Budget** = `min(requested ?? Infinity, usage.remaining - RESERVE)`, never below 0. `RESERVE`
-   is 10 calls, kept back so a one-off "Refresh this set" still works after a bulk run.
-2. **Candidates** = sets with at least one live copy, in an `is_lego` brand, with a set number.
-3. **Skip** a candidate when:
-   - it was fetched less than `MIN_AGE` ago (24 h floor; the "Refresh stale" button uses 7 days,
-     so a small collection does not burn calls re-fetching the same sets),
-   - `status = not_found` and the last attempt was under 30 days ago (so one unknown set cannot eat
-     a call every day),
-   - `status = error` and the last attempt was under 1 hour ago.
-4. **Order**: never fetched first, then oldest `fetched_at`, then name. Take `budget` of them.
-5. A 300-set collection is covered in three days of pressing the button, a 1,000-set one in ten.
-   Because the order is oldest-first, skipping a day just delays the cycle; nothing is lost.
+## 6. Showing a value: one derivation, used everywhere
 
-**The run** (outside the request, like the catalog import; the page polls a status route):
-
-- `GET /usage` first. If `remaining - RESERVE <= 0`, refuse with "Resets at <time>".
-- One request at a time, 2.5 s apart, 20 s timeout, `User-Agent: BrickBin/<version>
-  (+https://brick-bin.app)`.
-- Each result is written in its own transaction, so a crash keeps the progress.
-- `QuotaExceededError`: stop, mark `stopped_quota`. `TooManyRequestsError`: wait `Retry-After`
-  once, then stop. `WrongCredentialsError` / `AuthenticationRequiredError`: stop, say the key is
-  wrong. `UnknownObject`: record `not_found`, continue. Three 5xx or timeouts in a row: stop.
-- Read `/usage` again at the end for `quota_after`.
-
-## 5. Showing a value: one derivation, used everywhere
-
-A single pure function, `effectiveCopyValue(copy, set, setValue)` in `src/lib/value.ts`, returns
-`{ cents, source } | null`. Order of precedence:
-
-The **new-in-box price** `N` is `set_values.value_new_cents` when BrickEconomy gave one, else the
-set's retail price (`sets.retail_price_cents`, the RRP you entered, else
+A single pure function, `effectiveCopyValue(copy, set, syncRow, setValue)` in `src/lib/value.ts`,
+returns `{ cents, source } | null`. The **new-in-box price** `N` is `set_values.value_new_cents`
+when we have one, else the set's retail price (`sets.retail_price_cents`, else
 `set_values.retail_price_us_cents`), else nothing.
 
-| #   | Condition                                                      | Value              | `source` label shown beside it                                  |
-| --- | -------------------------------------------------------------- | ------------------ | --------------------------------------------------------------- |
-| 1   | The copy has its own `estimated_value_cents`                   | that number        | "Your value" (with the existing date)                           |
-| 2   | Sealed, and `N` is known                                       | `N`                | "BrickEconomy, new", or "Retail price" when `N` fell back to it |
-| 3   | Not sealed, and BrickEconomy gave `value_used`                 | `value_used_cents` | "BrickEconomy, used"                                            |
-| 4   | Not sealed, row 3 does not apply, and `N` is known             | `round(0.67 × N)`  | "Estimated at 67% of new"                                       |
-| 5   | Anything else (no `N`: no BrickEconomy value, no retail price) | none               | "Not valued"                                                    |
+| #   | Condition                                                                                                                                 | Value              | Label shown beside it                                         |
+| --- | ----------------------------------------------------------------------------------------------------------------------------------------- | ------------------ | ------------------------------------------------------------- |
+| 1   | The copy has its own `estimated_value_cents`                                                                                              | that number        | "Your value" (with the existing date)                         |
+| 2   | The copy is synced, its sent condition matches its current one, a pulled value exists, **and** it was sent as `new` or the set is retired | `be_value_cents`   | "BrickEconomy"                                                |
+| 3   | Sealed, and `N` is known                                                                                                                  | `N`                | "BrickEconomy, new", or "Retail price" if `N` fell back to it |
+| 4   | Not sealed, and BrickEconomy gave `value_used` (fallback lookup)                                                                          | `value_used_cents` | "BrickEconomy, used"                                          |
+| 5   | Not sealed, and `N` is known                                                                                                              | `round(0.67 × N)`  | "Estimated at 67% of new"                                     |
+| 6   | Anything else                                                                                                                             | none               | "Not valued"                                                  |
 
-A sealed copy of a set BrickEconomy does not know (an off-brand set, say) is valued at its retail
-price if one is specified, and is otherwise "Not valued" (decided 2026-12-11).
+A sealed copy BrickEconomy does not know (off-brand) is valued at its retail price if one is
+specified, else "Not valued". The 0.67 ratio is one constant (`USED_FALLBACK_RATIO`).
 
-The one function feeds every surface, so they cannot disagree. Today's touch points are
-`src/app/(app)/sets/[id]/page.tsx` (copy cards), `src/server/data/collection.ts` (totals and
-breakdowns), `src/server/data/library.ts:206` (sort by value), and `src/server/data/visibility.ts`
-(redaction):
+The guard in row 2 ("sent as `new` or the set is retired") exists because BrickEconomy documents
+used values for retired sets only. For a used copy of a set still at retail, the pulled number may
+simply be the new price, which would bypass your 0.67 rule. The spike decides whether the guard
+stays (section 9).
 
-- **Set page**: each copy card shows its value and the source label. A "Market value" block shows
-  new, used (with the low-high range), retired or at retail, and "as of 3 days ago", with a
-  "Refresh now" button. A copy form button "Freeze this value" copies the displayed value into
-  `estimated_value_cents` and sets `valued_on`, for anyone who wants it pinned (it then counts as
-  yours).
-- **Collection page**: totals use the derived value. They say how much of the total is derived,
-  for example "42 of 60 copies valued: 18 yours, 9 from BrickEconomy, 15 at 67% of new". The
-  stale-value list now means _your own_ numbers older than a year, plus copies that are "Not
-  valued".
-- **Library**: sort by value uses the same rule, in SQL (a `CASE` over the same rows, so the
-  query and `effectiveCopyValue` are tested against each other).
+The one function feeds every surface: the copy cards on `src/app/(app)/sets/[id]/page.tsx`, the
+collection totals in `src/server/data/collection.ts`, the sort by value in
+`src/server/data/library.ts:206` (in SQL, tested against the TypeScript), and the redaction in
+`src/server/data/visibility.ts`.
+
+- **Set page**: each copy card shows its value, its label, and a sync badge (section 7). A "Market
+  value" block shows new, used and "as of 3 days ago", with a "Refresh now" button. A "Freeze this
+  value" button copies the displayed value into `estimated_value_cents` and sets `valued_on`.
+- **Collection page**: totals use the derived value and say how much is derived ("42 of 60 copies
+  valued: 18 yours, 24 from BrickEconomy, 15 at 67% of new"). The stale list now means your own
+  numbers older than a year, plus copies that are "Not valued".
 - **Restricted profiles** get none of it: the data layer returns no values, not a hidden element.
-  Add tests like the existing value-redaction ones.
 - **Attribution**: wherever a BrickEconomy number appears, plain text "Values from BrickEconomy"
-  with a link, plus "estimates, not financial advice" (their investment disclaimer, section 9).
-  **No BrickEconomy logo.**
+  with a link, plus "estimates, not financial advice". No logo.
 
-## 6. Other endpoints: decided
+## 7. Seeing what has not been synced
 
-You keep your collection in Brick Bin, so the account-level endpoints have nothing to offer.
+Admin only. Settings > BrickEconomy (a small "Last synced 3 days ago, 12 pending" line beside the
+link in Settings, like the catalog's "Last imported"). Needs a mockup before it is built (PLAN.md
+section 9: design first), in the existing "Sorted by state" system.
 
-- `collection/sets` was the one that would have made the quota irrelevant for an existing
-  BrickEconomy collection. **Dropped.**
-- `POST collection/*` and `POST wanted/*` would push Brick Bin's collection into BrickEconomy.
-  **Not planned**: it sends household data to a third party, needs a write-enabled key, and costs
-  a call per object.
-- `wanted/sets` (retiring-soon flags), `search/sets?barcode=` (barcode to set number),
-  `collection/summary`, `salesledger` and the minifig endpoints are skipped: the first two overlap
-  what Rebrickable and our wishlist already do, the rest are the account's own figures or minifigs
-  we do not track as owned items (PLAN.md section 15).
+**Top of the page**
 
-## 7. Privacy, visibility, config
+- Connection: key present, write access on or off, "Used 37 of 100 today, resets in 4 h 12 m".
+- Summary chips, each icon plus word, never colour alone: **To add 41**, **To update 3**, **To
+  remove 2**, **In sync 312**, **Not sent 25**, **Needs attention 1**.
+- The cost: "Sync now would use 38 calls (36 pushes + 1 pull), 5 stay for tomorrow". The button
+  states what it will do.
 
-- Visibility is enforced in the data layer: a new `src/server/data/values.ts` takes a
-  `DataContext`, calls `assertNotRestricted` on every read, and only admins can start a bulk run
-  (the status and start routes check the role like `requireAdminApi`). Members may refresh one set.
-  Tests assert a restricted viewer never receives a value, and that the key never appears in any
-  response, audit row or log line.
-- The only outbound host is the configured base URL, and the only thing sent is a set number plus
-  the key. Requests happen only when a person presses a button (rule 6).
-- New env vars (add to `.env.example`): `BRICKECONOMY_API_KEY` (unset hides the integration, but the
-  67% rule still works), `BRICKECONOMY_BASE_URL` (default `https://www.brickeconomy.com/api/v1`,
-  e2e points it at a mock; `http` allowed only for loopback, as `REBRICKABLE_ALLOWED_ORIGINS` does).
-  The reserve, minimum ages, spacing, cooldowns and the 0.67 ratio are constants in code, not
-  settings.
+**The list**: one row per pending item, filterable by kind and searchable by set.
 
-## 8. Build order
+| Set                      | Copy               | Change                              | Why                                  | Calls |
+| ------------------------ | ------------------ | ----------------------------------- | ------------------------------------ | ----- |
+| 10294 Titanic            | Sam's, Attic shelf | **Add** as `new`                    | never sent                           | 1     |
+| 75192 Millennium Falcon  | Ours, Den          | **Update** `used_complete` to `new` | build state changed to sealed, 3 Mar | 1     |
+| 21330 Home Alone         | Ours               | **Remove**                          | copy moved to trash, 9 Dec           | 1     |
+| 10497 Galaxy Explorer ×3 | 3 copies           | **Add** ×3 as `used_complete`       | grouped: one call                    | 1     |
 
-1. **Spike (needs the real key).** Call `usage`, then a known set, a bare number with several
-   variations, an unknown number and an off-brand number, reading `usage` between calls. Learn which
-   of those spend quota and which error a bad variation gives. Write **synthetic** fixtures from the
-   documented field names (section 9: real responses are not committed).
-2. **Value rule, no network.** `src/lib/value.ts` (`effectiveCopyValue`, `USED_FALLBACK_RATIO`),
-   wired into the set page, collection page and library sort, with tests for every row of the table
-   in section 5 and the SQL/TypeScript agreement. This ships useful behavior without any API call.
-3. **Core.** Migration (`set_values`, `value_runs`), `rules.ts` (rotation, ages, cooldowns, UTC
-   rollover) with tests, the API client with zod schemas and error mapping.
-4. **Run engine and settings.** The run loop, status route, Settings > Values with "Used 37 of 100
-   today, resets in 4 h 12 m", the Refresh buttons, run history, the mock server for e2e.
-5. **Surfaces.** Market value block, source labels, "Refresh now", "Freeze this value", attribution
-   and disclaimer, collection page breakdown.
+- Rows that fall beyond today's budget show "tomorrow".
+- **Not sent** lists copies that cannot go and why: "Off-brand set", "No set number", "BrickEconomy
+  does not know 12345-1: edit the number (retry after 10 Jan)".
+- **Needs attention** shows errors with their text, "uncertain" writes and copies "Missing at
+  BrickEconomy".
+- **Not ours** lists the unknown copies from the latest pull (set, condition, value). The label
+  follows the setting beside it: "left alone", or "will be removed" with an icon-plus-word
+  warning. The setting itself sits at the top of this section ("Copies Brick Bin did not add":
+  Leave them alone / Delete them), with the count of unknown copies right now.
+- Each row links to the set and copy.
+- **On the set page**, every copy card has a small badge: "In sync", "Pending add", "Pending
+  update", "Pending removal", or "Not sent: off-brand", so you can see the state without leaving.
+- **History** below: past runs with counts and any error (from `be_runs`).
+- Nothing on this page changes any Brick Bin data, so it needs no `ConfirmDelete`. **Sync now**
+  states, in its confirm step, how many copies it will remove from BrickEconomy, split into "ours"
+  (trashed in Brick Bin) and "not ours" (only in Delete mode).
+- The run history also lists the unknown copies a run removed (section 3.6, safeguard 6).
+
+## 8. Privacy, visibility, config
+
+- The only data sent to BrickEconomy is a set number, a quantity and a condition. Requests happen
+  only when an admin presses a button.
+- Visibility is enforced in the data layer: `src/server/data/values.ts` and `src/server/data/be-sync.ts`
+  take a `DataContext`, call `assertNotRestricted` on every read, and starting a run is admin-only
+  (the routes check the role like `requireAdminApi`). Tests assert a restricted viewer never receives a
+  value or a sync state, and that the key never appears in any response, audit row or log line.
+- New env vars (add to `.env.example`): `BRICKECONOMY_API_KEY` (unset hides the integration; the
+  retail-price and 0.67 rules still work), `BRICKECONOMY_BASE_URL` (default
+  `https://www.brickeconomy.com/api/v1`, e2e points it at a mock; `http` is allowed only for
+  loopback, as `REBRICKABLE_ALLOWED_ORIGINS` does). The reserve, ages, spacing, cooldowns and the
+  0.67 ratio are constants in code.
+
+## 9. Build order
+
+1. **Spike (needs the real key; writes to your BrickEconomy account, so we agree the steps first).**
+   - `usage`, `writes_enabled`, then one `set/{n}`, an unknown number and an off-brand number,
+     reading `usage` between calls to learn which spend quota.
+   - Add one throwaway set as `new`, update it to `used_complete`, `collection/sets` to see the
+     returned fields and values, then remove it. Does a write spend quota? What does `current_value`
+     return for a used copy of a set still at retail, and for a retired one?
+   - What does a bad variation number return? What does `collection/sets` return when empty (the docs
+     say `UserNotActiveError` with a 404)?
+   - Add one copy **without** details, confirm the pull lists it without an `item_id`, and remove it
+     with `quantity` (the unknown-copy path, 3.6). Confirm that `remove` with `quantity` leaves a
+     copy that has details alone.
+   - Write **synthetic** fixtures from the documented field names; never commit real responses.
+2. **Value rule, no network.** `src/lib/value.ts` with tests for every row of section 6 and the
+   SQL/TypeScript agreement, wired into the set page, collection page and library sort. Useful on its
+   own, with no API call.
+3. **Core.** Migration, condition mapping, the pending-change derivation and the rotation as pure
+   functions with tests (grouping, renumber, trashed and purged copies, restore, cooldowns, UTC
+   rollover), and the API client with zod schemas and error mapping.
+4. **Run engine and status.** The sync run and the fallback refresh, status route, `be_runs`, the mock
+   server for e2e.
+5. **Design review** of Settings > BrickEconomy and the copy-card badge.
+6. **Pages.** Settings > BrickEconomy with the pending list, set-page badges and market-value block,
+   labels, attribution, collection page additions.
 
 Each step ends with lint, format check, typecheck, unit tests and build passing, on a `feat/...`
 branch merged by PR. Unit tests use an injected clock and a mock fetcher; CI never contacts
 BrickEconomy.
 
-## 9. Terms of Service: what they say and what we do about it
+## 10. Terms of Service: what they say and what we do about it
 
-Read from the copy saved 2026-12-11 ("Updated 10/11/2026"). Their terms can change without notice,
-so re-read them when something about this feature changes.
+Read from the copy saved 2026-12-11 ("Updated 10/11/2026"). The terms can change without notice, so
+re-read them when something about this feature changes.
 
 | What the terms say                                                                                                                                                                                                          | What we do                                                                                                                                                                                                                                                         |
 | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Automated access:** scripts and scrapers are banned on every page, any speed. "The API is the only permitted way... available to Premium members within the limits published in the API reference."                       | We use only the API, only with a Premium key, and stay within 100 a day and 30 a minute. We never fetch the `url` or `api_url` links in responses (they are for people), and never fetch anything else on their site.                                              |
+| **Automated access:** scripts and scrapers are banned on every page, any speed. "The API is the only permitted way... available to Premium members within the limits published in the API reference."                       | We use only the API, only with a Premium key, within 100 a day and the per-minute limits. We never fetch the `url` or `api_url` links in responses (they are for people), and nothing else on their site.                                                          |
 | **License:** a "limited, nonexclusive, non-transferable, personal license" for "personal or informational purposes only". No copying, distributing, displaying or making derivative works "except as expressly authorized". | Personal, self-hosted, household use matches the license. It does **not** cover other households or the public. Each household uses its own key. Never ship a key. Values must not appear on guest share links (PLAN.md section 15 already keeps prices off them). |
 | **Copyright:** reproduction or distribution of their material without written consent is prohibited.                                                                                                                        | **Never commit real API responses** (fixtures are synthetic, and the repo may be public). The plan quotes field names only.                                                                                                                                        |
 | **Trademark:** "BrickEconomy" and their logos may not be used "without prior written consent".                                                                                                                              | Text credit and link only, no logo.                                                                                                                                                                                                                                |
-| **Investment disclaimer:** values and forecasts are estimates, "as is", not advice; "pricing information... represents BrickEconomy's estimate only".                                                                       | The "estimates, not financial advice" note (section 5). Forecasts are not shown at all in this first version.                                                                                                                                                      |
+| **Investment disclaimer:** values and forecasts are estimates, "as is", not advice; "pricing information... represents BrickEconomy's estimate only".                                                                       | The "estimates, not financial advice" note (section 6). Forecasts are not shown or kept.                                                                                                                                                                           |
 | **Multiple accounts / sharing:** no multiple accounts "without our permission"; the API reference says not to share the key.                                                                                                | One key per household, from the person who owns the Premium account. No key pooling, no extra accounts to get more quota.                                                                                                                                          |
-| **Silent on:** whether API data may be stored in your own database, kept as history, or shown to other people in the same household.                                                                                        | We store only the latest values (decision 8) and show them to the household's members. **This is the one gray area; see below.**                                                                                                                                   |
+| **Silent on:** storing API data in your own database, history, showing it to household members, and pushing a collection through "Change my collection".                                                                    | The write endpoints are documented API features for your own account, and we send only a set number, quantity and condition. We keep the latest values only. **This is the one gray area; see below.**                                                             |
 
 **The gray area.** Nothing says you may not keep the latest value of the sets you own in your own
 database for your own household, and the API exists to be used by software. But the license is
 "personal" and "informational", and "display" is prohibited unless authorized, so the safest reading
-is: **cache the latest numbers, show them to the people in the household, do not accumulate a
-history, and do not redistribute.** That is why history, price events and forecasts are left out for
-now. Before shipping, send a short email to BrickEconomy (their Contact Us page) asking:
+is: **cache the latest numbers, show them to the people in the household, keep no history, and do
+not redistribute.** That is why history, price events and forecasts are left out.
 
-> Hi, I'm building Brick Bin, a free self-hosted app for families to catalog their LEGO sets. With
-> my own Premium API key, an admin presses a button that fetches the value of each set the family
-> owns (one `set/{number}` call per set, within the 100-a-day quota, never automated) and stores the
-> latest value in the family's own database, shown only to that household, with a "Values from
-> BrickEconomy" credit. Is that OK? Would it also be OK to keep a history of those values over time
-> to draw a trend line?
+**Decision (2026-12-12): no email to BrickEconomy.** Pushing and pulling a collection is what the
+"Change my collection" and "Get my sets" endpoints are documented for, so this plan goes ahead
+without asking. Keeping a **history of values** is different: it means accumulating their numbers
+over time, which is where the license's limits on copying and derivative works bite hardest. Adding
+it later is a new decision, and the point at which to ask them.
 
-If they say yes to the second question, history (`set_value_history`, one row per set per fetch) and
-a sparkline can come back as a later step. A no changes nothing else.
+## 11. Open questions
 
-## 10. Open questions
-
-None blocking. The Premium account and API key exist (2026-12-11); the key is needed for the spike
-(section 8, step 1) and goes through the secret prompt, not into the repo or chat. Still open for
-discussion: whether to use `collection/sets` and to push sets to BrickEconomy (section 6 currently
-says no to both; being revisited).
+None blocking. Decided: condition mapping (2026-12-12), no email to BrickEconomy (2026-12-12), the
+unknown-copies setting (3.6). The Premium account and API key exist. What is left is the **spike
+outcomes** that may change section 6: whether a write costs quota, and what BrickEconomy returns as
+the value of a used copy of a set still at retail. The key is needed for the spike and goes through
+the secret prompt.
