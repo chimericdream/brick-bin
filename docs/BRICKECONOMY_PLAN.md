@@ -402,11 +402,17 @@ section 9: design first), in the existing "Sorted by state" system.
    (`beCopyValueCents`, `beSet`) as optional, so the later steps only have to supply them. Until
    then it uses the copy's own number and the set's retail price. Where the retail price is the basis
    the label reads "Estimated at 75% of retail" rather than "of new".
-3. **Core.** Migration, condition mapping, the pending-change derivation and the rotation as pure
-   functions with tests (grouping, renumber, trashed and purged copies, restore, cooldowns, UTC
-   rollover), and the API client with zod schemas and error mapping.
-4. **Run engine and status.** The sync run and the fallback refresh, status route, `be_runs`, the mock
-   server for e2e.
+3. **Core: done 2026-12-12** (branch `feat/effective-copy-value`). Migration `0001`, condition
+   mapping, the pending-change derivation and the rotation as pure functions with tests (grouping,
+   renumber, trashed and purged copies, restore, cooldowns), and the API client with zod schemas and
+   error mapping.
+4. **Run engine and status: done 2026-12-12, except the e2e mock** (branch
+   `feat/brickeconomy-sync-engine`). The data layer (`src/server/data/be-sync.ts`, with migration
+   `0002` for the latest pull), the sync run and the single-set refresh with a fake BrickEconomy that
+   counts quota and queues failures, `POST /api/brickeconomy/sync`, `POST /api/brickeconomy/refresh`,
+   `GET /api/brickeconomy/status`, and the startup clean-up of interrupted runs. Still to do: the
+   BrickEconomy mock for Playwright (it needs Postgres, which was not available when this was
+   built), to be added with the pages in step 6 so there is something to drive.
 5. **Design review** of Settings > BrickEconomy and the copy-card badge.
 6. **Pages.** Settings > BrickEconomy with the pending list, set-page badges and market-value block,
    labels, attribution, collection page additions.

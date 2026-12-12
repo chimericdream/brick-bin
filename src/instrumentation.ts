@@ -12,6 +12,11 @@ export async function register() {
   await markInterruptedRuns(getDb()).catch((e) =>
     console.error('Could not mark interrupted imports', e),
   );
+  // A BrickEconomy run still marked running was cut off by a restart: it failed.
+  const { markInterruptedBeRuns } = await import('./server/data/be-sync');
+  await markInterruptedBeRuns(getDb()).catch((e) =>
+    console.error('Could not mark interrupted BrickEconomy runs', e),
+  );
   const { startTrashPurge } = await import('./server/trash-schedule');
   startTrashPurge();
 }
