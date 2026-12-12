@@ -396,9 +396,12 @@ section 9: design first), in the existing "Sorted by state" system.
      fresh account.
    - Still to do for the first real build: **synthetic** fixtures written from the field names above.
      Never commit real responses.
-2. **Value rule, no network.** `src/lib/value.ts` with tests for every row of section 6 and the
-   SQL/TypeScript agreement, wired into the set page, collection page and library sort. Useful on its
-   own, with no API call.
+2. **Value rule, no network: done 2026-12-12** (branch `feat/effective-copy-value`).
+   `src/lib/value.ts` with tests for every row of section 6 and the SQL/TypeScript agreement, wired
+   into the set page, collection page and library sort. It already accepts the BrickEconomy inputs
+   (`beCopyValueCents`, `beSet`) as optional, so the later steps only have to supply them. Until
+   then it uses the copy's own number and the set's retail price. Where the retail price is the basis
+   the label reads "Estimated at 75% of retail" rather than "of new".
 3. **Core.** Migration, condition mapping, the pending-change derivation and the rotation as pure
    functions with tests (grouping, renumber, trashed and purged copies, restore, cooldowns, UTC
    rollover), and the API client with zod schemas and error mapping.

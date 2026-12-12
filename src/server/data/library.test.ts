@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 
+import { effectiveCopyValue } from '../../lib/value';
 import { createBrand } from './brands';
 import { addCopies } from './copies';
 import { listLibrary } from './library';
@@ -73,6 +74,42 @@ describe('library listing', () => {
     await mk({ name: 'dear' }, { estimatedValueCents: 90000 });
     await mk({ name: 'mid' }, { estimatedValueCents: 5000 });
     expect(await names({ sort: 'value' })).toEqual(['dear', 'mid', 'cheap']);
+  });
+
+  it('sorts by the derived value: their own number, else the retail price (75% of it unless sealed)', async () => {
+    await mk({ name: 'sealed', retailPriceCents: 10_000 }, { buildState: 'sealed' }); // 10,000
+    await mk({ name: 'built', retailPriceCents: 15_001 }, { buildState: 'built' }); // 11,251
+    await mk({ name: 'typed', retailPriceCents: 99_999 }, { estimatedValueCents: 500 }); // 500
+    await mk({ name: 'nothing' }, {}); // not valued: 0
+    expect(await names({ sort: 'value' })).toEqual(['built', 'sealed', 'typed', 'nothing']);
+  });
+
+  it('orders sets exactly as effectiveCopyValue would total them (the SQL and the function agree)', async () => {
+    const cases: { name: string; retail: number | null; sealed: boolean; own: number | null }[] =
+      [];
+    for (const retail of [null, 1, 9_999, 15_001])
+      for (const sealed of [true, false])
+        for (const own of [null, 700])
+          cases.push({ name: `v${String(cases.length).padStart(2, '0')}`, retail, sealed, own });
+    for (const c of cases) {
+      await mk(
+        { name: c.name, retailPriceCents: c.retail ?? undefined },
+        {
+          buildState: c.sealed ? 'sealed' : 'built',
+          estimatedValueCents: c.own ?? undefined,
+        },
+      );
+    }
+    const total = (c: (typeof cases)[number]) =>
+      effectiveCopyValue({
+        estimatedValueCents: c.own,
+        sealed: c.sealed,
+        retailPriceCents: c.retail,
+      })?.cents ?? 0;
+    const expected = cases
+      .toSorted((a, b) => total(b) - total(a) || a.name.localeCompare(b.name))
+      .map((c) => c.name);
+    expect(await names({ sort: 'value' })).toEqual(expected);
   });
 
   it('pages 24 at a time and clamps an out-of-range page', async () => {

@@ -1,5 +1,6 @@
 import { and, asc, desc, eq, gte, inArray, isNull, lte, or, sql, type SQL } from 'drizzle-orm';
 
+import { USED_FALLBACK_RATIO } from '../../lib/value';
 import { brands, copies, setInstructions, setTags, sets, tags, themes } from '../db/schema';
 import { completenessOf, type BuildState, type Completeness } from './completeness';
 import type { DataContext } from './context';
@@ -19,6 +20,17 @@ const missingCount = sql`(select coalesce(sum(m.quantity), 0) from copy_missing_
   where m.copy_id = ${copies.id} and m.resolved_at is null)`;
 
 const notSealed = sql`${copies.buildState} <> 'sealed'`;
+
+/**
+ * A copy's value for sorting: the same rule as `effectiveCopyValue` in `src/lib/value.ts`, in SQL.
+ * The copy's own number, else the set's retail price (all of it for a sealed copy, the used fraction
+ * of it otherwise). `value.test.ts` checks the two agree.
+ */
+const effectiveCopyValueSql = sql`case
+  when ${copies.estimatedValueCents} is not null then ${copies.estimatedValueCents}
+  when ${copies.buildState} = 'sealed' then ${sets.retailPriceCents}
+  else round(${sets.retailPriceCents} * ${sql.raw(String(USED_FALLBACK_RATIO))})::int
+end`;
 
 const completenessSql: Record<CompletenessFilter, SQL> = {
   missing: sql`(${notSealed} and ${missingCount} > 0)`,
@@ -203,7 +215,7 @@ const orderBy = (f: LibraryFilters, ctx: DataContext) => {
       // Restricted viewers never reach this branch (parseLibraryFilters falls back to name).
       if (isRestricted(ctx)) return tie;
       return [
-        sql`(select coalesce(sum(${copies.estimatedValueCents}), 0) from ${copies}
+        sql`(select coalesce(sum(${effectiveCopyValueSql}), 0) from ${copies}
           where ${copies.setId} = ${sets.id} and ${copies.deletedAt} is null) desc`,
         ...tie,
       ];

@@ -36,7 +36,7 @@ export interface CopyView {
   conditionNotes: string | null;
   acquiredOn: string | null;
   /** Null for restricted viewers: money never reaches them. */
-  money: { paid: string; value: string; valued: string | null } | null;
+  money: { paid: string; value: string; note: string | null } | null;
   defaults: CopyDefaults;
 }
 
@@ -237,9 +237,7 @@ export function CopiesPanel({ setId, copies, canEdit, members, locations }: Prop
                   <b className="app-num">
                     {copy.money.paid || '—'} / {copy.money.value || '—'}
                   </b>
-                  {copy.money.valued && (
-                    <span className={classes.small}>valued {copy.money.valued}</span>
-                  )}
+                  {copy.money.note && <span className={classes.small}>{copy.money.note}</span>}
                 </dd>
               </>
             ) : (

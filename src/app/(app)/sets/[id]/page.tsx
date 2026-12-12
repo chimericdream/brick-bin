@@ -7,6 +7,7 @@ import { PageHead } from '@/components/layout/PageHead';
 import { Tag } from '@/components/sets/Badges';
 import { SetCover } from '@/components/sets/SetCover';
 import { centsToInput, formatMoney } from '@/lib/money';
+import { effectiveCopyValue, VALUE_SOURCE_LABEL } from '@/lib/value';
 import { requireContext } from '@/server/auth/current';
 import { lastEdit } from '@/server/data/audit';
 import { listCopiesForSet } from '@/server/data/copies';
@@ -85,6 +86,23 @@ export default async function SetDetailPage({ params }: { params: Promise<{ id: 
         ? { label: `Find on ${brand.name} site`, href: brand.websiteUrl }
         : null;
 
+  // What a copy is worth is derived when it is shown (src/lib/value.ts): its own number first, then
+  // what the set's retail price implies. A kid's page never gets here with money.
+  const valueOf = (c: (typeof cards)[number]) => {
+    const v = effectiveCopyValue({
+      estimatedValueCents: c.copy.estimatedValueCents,
+      sealed: c.copy.buildState === 'sealed',
+      retailPriceCents: set.retailPriceCents,
+    });
+    if (!v) return { value: '', note: null };
+    const valued = shortDate(c.copy.valuedOn);
+    return {
+      value: formatMoney(v.cents),
+      note:
+        v.source === 'own' ? (valued ? `valued ${valued}` : null) : VALUE_SOURCE_LABEL[v.source],
+    };
+  };
+
   const copies: CopyView[] = cards.map((c) => ({
     id: c.copy.id,
     position: c.position,
@@ -100,8 +118,7 @@ export default async function SetDetailPage({ params }: { params: Promise<{ id: 
       ? null
       : {
           paid: formatMoney(c.copy.pricePaidCents),
-          value: formatMoney(c.copy.estimatedValueCents),
-          valued: shortDate(c.copy.valuedOn),
+          ...valueOf(c),
         },
     defaults: {
       ownerUserId: c.copy.ownerUserId,
