@@ -55,6 +55,18 @@ describe('brands', () => {
     expect(await deleteBrand(w.admin, unused.id)).toEqual({ ok: true });
   });
 
+  it('counts live sets per brand for the settings list', async () => {
+    const mk = await createBrand(w.admin, { name: 'CaDA' });
+    await createSet(w.admin, base(mk.id));
+    const gone = await createSet(w.admin, base(mk.id, { setNumber: '10295', name: 'Other' }));
+    await trashSet(w.admin, gone.id);
+    await createBrand(w.admin, { name: 'COBI' });
+    const counts = Object.fromEntries(
+      (await listBrandsWithCounts(w.admin)).map((b) => [b.name, b.sets]),
+    );
+    expect(counts).toMatchObject({ CaDA: 1, COBI: 0 });
+  });
+
   it('kids cannot add brands', async () => {
     await expect(createBrand(w.kid, { name: 'X' })).rejects.toThrow(/cannot make changes/);
   });

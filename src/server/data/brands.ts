@@ -48,7 +48,9 @@ export async function listBrandsWithCounts(ctx: DataContext) {
       isLego: brands.isLego,
       websiteUrl: brands.websiteUrl,
       notes: brands.notes,
-      sets: sql<number>`(select count(*)::int from ${sets} s where s.brand_id = ${brands.id} and s.deleted_at is null)`,
+      // `${brands.id}` would render unqualified in a single-table select, and inside the subquery
+      // it would then bind to the sets alias (`s.brand_id = s.id`), counting nothing. Qualify it.
+      sets: sql<number>`(select count(*)::int from ${sets} s where s.brand_id = "brands"."id" and s.deleted_at is null)`,
     })
     .from(brands)
     .where(eq(brands.householdId, ctx.householdId))
