@@ -1,7 +1,7 @@
 # BrickEconomy integration: plan
 
-Status: proposal, revised 2026-12-11 after reading the API reference and the Terms of Service
-(updated 10/11/2026 on their site). Not started. Both pages return 403 to automated fetches, so they
+Status: built (steps 1 to 6 below), revised 2026-12-11 after reading the API reference and the Terms of
+Service (updated 10/11/2026 on their site). The first run against a real account is still to do. Both pages return 403 to automated fetches, so they
 were saved from a browser and read from those copies.
 
 Goal: show what a household's LEGO sets are worth, using BrickEconomy's numbers, within a hard limit
@@ -248,7 +248,9 @@ dates and notes that Brick Bin never saw) and cannot be undone from here:
 **`be_runs`**: like `catalog_runs`: `kind` (`sync` or `refresh`), `started_at`, `finished_at`,
 `status` (`running | succeeded | failed | stopped_quota`), `started_by_user_id`, counts (adds,
 updates, removes, unknown removed, pulls, lookups, not found, errors), `removed_unknown` (jsonb: set
-number, condition, `item_id` of each unknown copy removed), `quota_before`, `quota_after`, `error`.
+number, condition, `item_id` of each unknown copy removed), `quota_before`, `quota_after`, `error`,
+and (migration `0003`) `planned`, `processed` and `step`, which a sync updates as it goes so the
+page can show "14 of 36 copies" and what it is doing, even after a reload.
 A partial unique index on `status = 'running'` allows one run at a time. Startup marks leftovers
 failed (the `markInterruptedRuns` pattern).
 
@@ -418,8 +420,14 @@ section 9: design first), in the existing "Sorted by state" system.
    (the page), `-sync.html` and `-sync-delete.html` (the confirm dialogs), `-running.html`,
    `-off.html` (no key), `-badges.html` (badge wording) and `set-brickeconomy.html` (market-value
    block, value labels, sync line on each copy card).
-6. **Pages.** Settings > BrickEconomy with the pending list, set-page badges and market-value block,
-   labels, attribution, collection page additions.
+6. **Pages: done 2026-12-14** (branch `feat/brickeconomy-pages`). Settings > BrickEconomy (the
+   connection, summary, sync panel with its confirm dialogs, the pending list, not sent, needs
+   attention, the unknown-copies setting and the history), the off state, the market-value block,
+   value labels, Freeze this value and the sync line on each copy card, the attribution line, and the
+   collection page's source summary. The value rule now reads BrickEconomy's numbers in the set
+   page, the collection totals and the library sort (the SQL has a test that it agrees with
+   `effectiveCopyValue`). The Playwright mock and `brickeconomy.spec.ts` are in. Decided at review:
+   phones keep the horizontally scrolling table, and library tiles carry no sync badge.
 
 Each step ends with lint, format check, typecheck, unit tests and build passing, on a `feat/...`
 branch merged by PR. Unit tests use an injected clock and a mock fetcher; CI never contacts

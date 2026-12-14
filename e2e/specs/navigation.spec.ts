@@ -19,7 +19,7 @@ test.describe('phone navigation', () => {
     await page.getByRole('link', { name: 'Settings' }).click();
     await expect(page).toHaveURL(/\/settings$/);
     const areas = page.getByRole('navigation', { name: 'Settings' });
-    await expect(areas.getByRole('link')).toHaveCount(6);
+    await expect(areas.getByRole('link')).toHaveCount(7);
     await areas.getByRole('link', { name: /^Places/ }).click();
     await expect(page).toHaveURL(/\/settings\/places$/);
     await expect(page.getByRole('heading', { name: 'Places', level: 1 })).toBeVisible();

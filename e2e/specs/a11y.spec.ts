@@ -50,6 +50,7 @@ for (const scheme of ['light', 'dark'] as const) {
         '/settings/brands',
         '/settings/people',
         '/settings/catalog',
+        '/settings/brickeconomy',
         '/settings/activity',
         '/settings/trash',
       ]) {

@@ -6,6 +6,7 @@ import {
   type Page,
 } from '@playwright/test';
 
+import { BrickEconomyMock } from '../support/brickeconomy-mock';
 import * as db from '../support/db';
 import { BASE_URL } from '../support/env';
 import { RebrickableMock } from '../support/rebrickable-mock';
@@ -30,6 +31,7 @@ function attachGuard(page: Page, issues: Issues) {
 
 interface WorkerFixtures {
   rebrickable: RebrickableMock;
+  brickeconomy: BrickEconomyMock;
 }
 
 interface Fixtures {
@@ -58,6 +60,18 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
     { scope: 'worker' },
   ],
 
+  // One mock BrickEconomy per worker, reset before every test.
+  brickeconomy: [
+    // oxlint-disable-next-line no-empty-pattern
+    async ({}, use) => {
+      const mock = new BrickEconomyMock();
+      await mock.start();
+      await use(mock);
+      await mock.stop();
+    },
+    { scope: 'worker' },
+  ],
+
   // Playwright fixtures need the destructuring pattern even when they use no other fixture.
   // oxlint-disable-next-line no-empty-pattern
   db: async ({}, use) => {
@@ -72,8 +86,9 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
   // Every test starts from an empty catalog but keeps the role accounts.
   resetData: [
     // oxlint-disable-next-line no-empty-pattern
-    async ({ rebrickable }, use) => {
+    async ({ rebrickable, brickeconomy }, use) => {
       rebrickable.reset();
+      brickeconomy.reset();
       await db.resetCatalog();
       await use();
     },

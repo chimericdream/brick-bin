@@ -16,7 +16,11 @@ person experiences them (URLs, image endpoints, forms, navigation, HTML and API 
   saves a storage state per role. Other specs start signed in as admin and use `memberPage`,
   `kidPage` or `anonPage` for other identities.
 - Each test fails on unexpected `pageerror` or `console.error` output.
-- Mocks (Rebrickable downloads page, archives, images, UPC) arrive with Phase 5.
+- Mocks (Rebrickable downloads page, archives, images, UPC) arrive with Phase 5. BrickEconomy has
+  its own mock (`e2e/support/brickeconomy-mock.ts`) on loopback, with the key and base URL set in
+  `playwright.config.ts`; it counts quota like the real one and can be told to fail the next call.
+  `E2E_DATABASE_URL` points the run at another Postgres (for example one on port 5433 when 5432 is
+  taken by another project).
 - `pnpm shots` regenerates reference screenshots into the gitignored `screenshots/` folder.
 
 ## Status
@@ -35,6 +39,7 @@ person experiences them (URLs, image endpoints, forms, navigation, HTML and API 
 | VIS (full leak audit)             | `visibility.spec.ts`                                                       | 11    |
 | IMP (CSV import)                  | `import.spec.ts`                                                           | 12    |
 | Accessibility (axe)               | `a11y.spec.ts`                                                             | 11    |
+| BE (BrickEconomy)                 | `brickeconomy.spec.ts`                                                     | 13    |
 
 ## Scenario IDs
 
@@ -69,6 +74,17 @@ response checked for hidden data and purchase marks, for admin, member, requeste
 **IMP** (written, Phase 12): 01 Rebrickable list previewed, unmatched row reported, failed-rows CSV, import; 02 Brickset wanted to wishlist; 03 generic column mapping, new brand, build state; 04 re-import adds copies to existing sets; 05 empty, oversized and nothing-importable files; 06 members import, kids have no page or link; 07 one failed write rolls everything back.
 
 **WISH** (written, Phase 10): 01 add by hand; 02 catalog prefill and one cover download; 03 "on someone's wishlist" badge; 04 owner-or-admin edit and remove, trash round trip; 05 purchase marks private across requester, kid, activity and trash pages, no audit row; 06 removed-from-list notice for the buyer only; 07 "We got it" (set, copy, cover, marks deleted, hide from kids); 08 kid own-list only, no prices; 09 cover route visibility; 10 empty list.
+
+**BE** (written, Phase 13, `brickeconomy.spec.ts`): 01 admins only, and the key never reaches a
+page, the status route or the usage route; 02 the pending list, the not-sent list, filter and search,
+and no call to BrickEconomy for any of it; 03 a sync sends only a set number, a quantity and a
+condition, groups identical copies, reads the values back and shows them on the set page, and a
+second sync spends nothing; 04 a build-state change becomes an update, a trashed copy a removal; 05
+the reserve and the "tomorrow" markers; 06 write access off disables Sync; 07 an add that may have
+worked is held, shown under Needs attention, and settled by the next sync; 08 copies Brick Bin did
+not add are left alone, then deleted only after two confirmations, and the run keeps what it removed;
+09 an empty collection is not an error; 10 Refresh now and Freeze this value on the set page; 11
+members see values but no sync line, and kids see none of it.
 
 **ACT, TRASH, MISS, SHOP, INS, VAL, IMP, CAT**: written with their phases. The wishlist
 purchase-mark tests assert that only the marker ever sees a mark, including in the activity page,

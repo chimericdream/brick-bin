@@ -40,6 +40,13 @@ export function MarketValue({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // How many of today's calls are left, for the line under the numbers. A courtesy only.
+  const readLeft = () =>
+    fetch('/api/brickeconomy/usage', { cache: 'no-store' })
+      .then((r) => r.json())
+      .then((d) => d.usage && setLeft(d.usage.remaining))
+      .catch(() => undefined);
+
   useEffect(() => {
     if (!canRefresh) return;
     let live = true;
@@ -52,7 +59,7 @@ export function MarketValue({
     return () => {
       live = false;
     };
-  }, [canRefresh, market]);
+  }, [canRefresh]);
 
   async function refresh() {
     setBusy(true);
@@ -76,6 +83,7 @@ export function MarketValue({
         if (!body.running) break;
       }
       router.refresh();
+      await readLeft();
     } finally {
       setBusy(false);
     }
