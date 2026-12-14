@@ -28,7 +28,7 @@ interface Value {
   estimate: SyncEstimate;
   changes: PlannedChange[];
   openingPull: boolean;
-  reload: () => void;
+  reload: () => Promise<void>;
 }
 
 const Ctx = createContext<Value | null>(null);
@@ -48,34 +48,34 @@ export function BeProvider({
   children: React.ReactNode;
 }) {
   const [usage, setUsage] = useState<UsageState>({ status: 'loading' });
-  const [tick, setTick] = useState(0);
-  const reload = useCallback(() => setTick((t) => t + 1), []);
+  // Bumped to read the usage again, for example when a run has finished.
+  const [round, setRound] = useState(0);
+  const reload = useCallback(async () => setRound((n) => n + 1), []);
 
   useEffect(() => {
     let live = true;
+    const failed = {
+      status: 'error',
+      message: 'Brick Bin could not read your BrickEconomy usage.',
+    } as const;
     (async () => {
       try {
-        const res = await fetch('/api/brickeconomy/usage', { cache: 'no-store' });
+        const res = await fetch(`/api/brickeconomy/usage?round=${round}`, { cache: 'no-store' });
         const data = await res.json();
-        if (!live) return;
-        if (data.usage) setUsage({ status: 'ok', usage: data.usage });
-        else
-          setUsage({
-            status: 'error',
-            message: data.error ?? 'Brick Bin could not read your BrickEconomy usage.',
-          });
-      } catch {
         if (live)
-          setUsage({
-            status: 'error',
-            message: 'Brick Bin could not read your BrickEconomy usage.',
-          });
+          setUsage(
+            data.usage
+              ? { status: 'ok', usage: data.usage }
+              : { ...failed, message: data.error ?? failed.message },
+          );
+      } catch {
+        if (live) setUsage(failed);
       }
     })();
     return () => {
       live = false;
     };
-  }, [tick]);
+  }, [round]);
 
   const estimate = useMemo(
     () =>
