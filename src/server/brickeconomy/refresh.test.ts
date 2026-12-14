@@ -137,6 +137,16 @@ describe('refreshing sets one at a time', () => {
     expect(a.id).toBeTruthy();
   });
 
+  it('still looks up a pulled set when it is picked by name', async () => {
+    const a = await lego();
+    const id = await startBeRun(w.admin, 'sync', clock);
+    await runSync(w.admin, id, deps());
+    be.calls = [];
+    const run = await refresh({ setIds: [a.id] });
+    expect(run.lookups).toBe(1);
+    expect((await stored()).map((v) => v.setId)).toEqual([a.id]);
+  });
+
   it('records a set BrickEconomy does not know, and does not ask again for 30 days', async () => {
     const set = await createSet(w.admin, { brandId: w.legoId, setNumber: '99999', name: 'Nope' });
     await addCopies(w.admin, set.id, {});

@@ -71,6 +71,7 @@ export async function runRefresh(
       remaining: usage.remaining,
       requested: opts.requested,
       minAgeMs: opts.minAgeMs,
+      chosen: opts.setIds !== undefined,
       now: now(),
     });
     const numberOf = new Map(all.map((c) => [c.setId, c.beSetNumber]));

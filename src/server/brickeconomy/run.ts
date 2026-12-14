@@ -1,6 +1,7 @@
 import {
   adoptItemIds,
   finishBeRun,
+  forgetAddAttempt,
   forgetMissing,
   getBeSettings,
   listSyncRows,
@@ -83,6 +84,11 @@ export const makeApi = (cfg: BeConfig): Api => ({
 
 export interface RunDeps {
   api: Api;
+  /**
+   * How many copies BrickEconomy has that Brick Bin did not add the admin agreed to remove. Delete mode
+   * removes none when the run finds more. Defaults to 0.
+   */
+  confirmedUnknownRemovals?: number;
   now?: () => Date;
   sleep?: (ms: number) => Promise<void>;
 }
@@ -169,6 +175,16 @@ export async function runSync(ctx: DataContext, runId: string, deps: RunDeps): P
     switch (change.kind) {
       case 'add':
         try {
+          // Written down before it is sent: if we stop before the answer is saved, the copies stay
+          // "uncertain" and the next pull settles them, instead of looking unsent and being added twice.
+          await recordAddFailed(ctx, {
+            setNumber: change.setNumber,
+            condition: change.condition,
+            copyIds: change.copyIds,
+            status: 'uncertain',
+            error: 'Sent to BrickEconomy; its answer has not been saved yet.',
+            now: now(),
+          });
           const r = await attempt(() =>
             api.addCopies({
               setNumber: change.setNumber,
@@ -203,6 +219,8 @@ export async function runSync(ctx: DataContext, runId: string, deps: RunDeps): P
             stats.errors++;
             return `An add may or may not have gone through (${e.message}) The next sync checks before sending anything again.`;
           } else if (['quota', 'auth', 'forbidden', 'rate'].includes(e.kind)) {
+            // Refused outright, so nothing was created: the copies are simply still waiting.
+            await forgetAddAttempt(ctx, change.copyIds);
             throw e;
           } else {
             await failed('error', e.message);
@@ -339,7 +357,9 @@ export async function runSync(ctx: DataContext, runId: string, deps: RunDeps): P
       const at = now();
       const rec = reconcilePull(rows, pulled);
       await forgetMissing(ctx, [...rec.missingAtBe], at);
-      const settled = settleUncertain(rows, rec.unknown);
+      // Copies the previous pull already showed were in the account before our add: never ours.
+      const before = new Set(unknown.flatMap((u) => (u.itemId === null ? [] : [u.itemId])));
+      const settled = settleUncertain(rows, rec.unknown, before);
       await adoptItemIds(ctx, settled.adopted, at);
       await resetUncertain(ctx, settled.retry, at);
       const values = new Map(rec.values);
@@ -372,8 +392,15 @@ export async function runSync(ctx: DataContext, runId: string, deps: RunDeps): P
       unknown,
       unknownMode: settings.unknownCopies,
       pullConfirmsOurs: confirmsOurs,
+      confirmedUnknownRemovals: deps.confirmedUnknownRemovals ?? 0,
       now: now(),
     });
+    const heldForConfirm =
+      settings.unknownCopies === 'delete' &&
+      confirmsOurs &&
+      plan.unknown.length > (deps.confirmedUnknownRemovals ?? 0)
+        ? plan.unknown.length
+        : 0;
 
     // The budget comes from /usage, which is free and counts every call, ours or not.
     const fresh = await api.getUsage();
@@ -400,6 +427,11 @@ export async function runSync(ctx: DataContext, runId: string, deps: RunDeps): P
       outcome = {
         status: 'stopped_quota',
         error: `${later.length} ${later.length === 1 ? 'change waits' : 'changes wait'} for another day's calls.`,
+      };
+    } else if (heldForConfirm > 0) {
+      outcome = {
+        status: 'succeeded',
+        error: `BrickEconomy has ${heldForConfirm} ${heldForConfirm === 1 ? 'copy' : 'copies'} Brick Bin did not add, more than the ${deps.confirmedUnknownRemovals ?? 0} you agreed to remove. None were removed. Check the list and sync again.`,
       };
     }
   } catch (e) {
