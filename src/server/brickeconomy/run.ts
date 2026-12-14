@@ -35,8 +35,9 @@ import {
   type WriteResult,
 } from './client';
 import type { BeCondition } from './condition';
-import { PULL_MAX_AGE_MS, RESERVE_CALLS, WRITE_GAP_MS } from './constants';
+import { RESERVE_CALLS, WRITE_GAP_MS } from './constants';
 import {
+  needsOpeningPull,
   planSync,
   reconcilePull,
   settleUncertain,
@@ -357,10 +358,7 @@ export async function runSync(ctx: DataContext, runId: string, deps: RunDeps): P
 
     // Opening pull. Skipped when nothing has been pushed (it would cost a call to learn the account
     // is empty), or when a recent pull is still current and nothing is waiting to be settled.
-    const pushedBefore = rows.some((r) => r.beItemId !== null || r.status === 'uncertain');
-    const stale =
-      !settings.lastPullAt || now().getTime() - settings.lastPullAt.getTime() >= PULL_MAX_AGE_MS;
-    if (pushedBefore && (stale || rows.some((r) => r.status === 'uncertain'))) {
+    if (needsOpeningPull(rows, settings.lastPullAt, now())) {
       await sleep(WRITE_GAP_MS);
       await pull();
     }

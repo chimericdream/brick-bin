@@ -1,5 +1,10 @@
 import type { BeCondition } from './condition';
-import { ADD_MAX_QUANTITY, ERROR_BACKOFF_MS, NOT_FOUND_COOLDOWN_MS } from './constants';
+import {
+  ADD_MAX_QUANTITY,
+  ERROR_BACKOFF_MS,
+  NOT_FOUND_COOLDOWN_MS,
+  PULL_MAX_AGE_MS,
+} from './constants';
 
 /**
  * What to send to BrickEconomy, worked out by comparing what each copy should look like there with
@@ -258,6 +263,22 @@ export function planSync(input: SyncPlanInput): SyncPlan {
     inSync,
     unknown,
   };
+}
+
+/**
+ * Whether a sync starts by reading the collection. Not when nothing has been pushed (it would cost a
+ * call to learn an empty account is empty), and not when a recent read is still current and nothing
+ * is waiting to be settled.
+ */
+export function needsOpeningPull(
+  rows: Pick<SyncRow, 'beItemId' | 'status'>[],
+  lastPullAt: Date | null,
+  now: Date,
+): boolean {
+  const pushedBefore = rows.some((r) => r.beItemId !== null || r.status === 'uncertain');
+  if (!pushedBefore) return false;
+  const stale = !lastPullAt || now.getTime() - lastPullAt.getTime() >= PULL_MAX_AGE_MS;
+  return stale || rows.some((r) => r.status === 'uncertain');
 }
 
 /** Every change is one call. A run does the first `budget` of them; the rest wait for the next. */

@@ -28,6 +28,7 @@ export interface NotSent {
   copyId: string;
   setId: string;
   setName: string;
+  setNumber: string | null;
   reason: NotSentReason;
 }
 
@@ -79,7 +80,13 @@ export async function loadDesired(ctx: DataContext): Promise<DesiredState> {
   const notSent: NotSent[] = [];
   for (const r of rows) {
     const skip = (reason: NotSentReason) =>
-      notSent.push({ copyId: r.copyId, setId: r.setId, setName: r.setName, reason });
+      notSent.push({
+        copyId: r.copyId,
+        setId: r.setId,
+        setName: r.setName,
+        setNumber: r.setNumber,
+        reason,
+      });
     if (!r.isLego) {
       skip('off_brand');
       continue;
@@ -114,6 +121,7 @@ export interface SyncRowRecord extends SyncRow {
   beValueCents: number | null;
   beRetired: boolean | null;
   beValueAt: Date | null;
+  sentAt: Date | null;
   lastError: string | null;
 }
 
@@ -134,6 +142,7 @@ export async function listSyncRows(ctx: DataContext): Promise<SyncRowRecord[]> {
     beValueCents: r.beValueCents,
     beRetired: r.beRetired,
     beValueAt: r.beValueAt,
+    sentAt: r.sentAt,
     lastError: r.lastError,
   }));
 }
