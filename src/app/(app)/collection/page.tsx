@@ -127,6 +127,16 @@ export default async function CollectionPage() {
           <dd className={classes.covers}>Over copies that have both numbers</dd>
         </div>
       </dl>
+      {(c.valueSources.be ?? 0) +
+        (c.valueSources.be_new ?? 0) +
+        (c.valueSources.be_used ?? 0) +
+        (c.valueSources.fallback_new ?? 0) >
+        0 && (
+        <p className={ui.small}>
+          Values from <a href="https://www.brickeconomy.com/">BrickEconomy</a>. Estimates, not
+          financial advice.
+        </p>
+      )}
 
       {c.copies === 0 ? (
         <EmptyState title="Nothing to total yet.">

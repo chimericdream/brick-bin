@@ -1,11 +1,12 @@
+import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { effectiveCopyValue } from '../../lib/value';
 import { beCondition, type BeCondition } from '../brickeconomy/condition';
-import { beCopySync, setValues } from '../db/schema';
+import { auditLog, beCopySync, setValues } from '../db/schema';
 import { getCollection } from './collection';
 import type { BuildState } from './completeness';
-import { addCopies } from './copies';
+import { addCopies, freezeCopyValue } from './copies';
 import { listLibrary } from './library';
 import { parseLibraryFilters } from './library-filters';
 import { createSet, type SetInput } from './sets';
@@ -220,5 +221,39 @@ describe('every surface agrees on the value', () => {
     const one = await listLibrary(w.admin, filters);
     const two = await listLibrary(w.admin, { ...filters, page: 2 });
     expect([...one.tiles, ...two.tiles].map((t) => t.name)).toEqual(order);
+  });
+});
+
+describe('freezing a value', () => {
+  it('keeps the number shown as the copy’s own, dated today, and audits it', async () => {
+    const set = await mkSet({ retailPriceCents: 10_000 });
+    const [copy] = await addCopies(w.admin, set.id, { buildState: 'sealed' });
+    await sync(copy!.id, { sentCondition: 'new', beValueCents: 12_345 });
+    const row = await freezeCopyValue(w.member, copy!.id);
+    expect(row.estimatedValueCents).toBe(12_345);
+    expect(row.valuedOn).toBe(new Date().toISOString().slice(0, 10));
+    // It is now the copy's own number, so BrickEconomy no longer moves it.
+    await w.db.update(beCopySync).set({ beValueCents: 99_999 });
+    expect((await getSetValueView(w.admin, set.id)).byCopy.get(copy!.id)).toMatchObject({
+      cents: 12_345,
+      source: 'own',
+    });
+    const trail = await w.db.select().from(auditLog).where(eq(auditLog.entityId, copy!.id));
+    expect(trail.some((t) => JSON.stringify(t.changes).includes('12345'))).toBe(true);
+  });
+
+  it('refuses a copy that already has its own number, or no value at all', async () => {
+    const set = await mkSet();
+    const [own] = await addCopies(w.admin, set.id, { estimatedValueCents: 500 });
+    await expect(freezeCopyValue(w.admin, own!.id)).rejects.toThrow('already has your own value');
+    const [none] = await addCopies(w.admin, set.id, {});
+    await expect(freezeCopyValue(w.admin, none!.id)).rejects.toThrow('no value to keep');
+  });
+
+  it('is not for kid profiles or another household’s copy', async () => {
+    const set = await mkSet({ retailPriceCents: 10_000 });
+    const [copy] = await addCopies(w.admin, set.id, { buildState: 'sealed' });
+    await expect(freezeCopyValue(w.kid, copy!.id)).rejects.toThrow();
+    await expect(freezeCopyValue(w.other, copy!.id)).rejects.toThrow('Copy not found');
   });
 });
