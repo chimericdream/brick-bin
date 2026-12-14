@@ -67,6 +67,7 @@ services:
       REBRICKABLE_ALLOWED_ORIGINS:
       CATALOG_IMAGE_ORIGIN:
       UPC_BASE_URL:
+      BRICKECONOMY_API_KEY:
       # DATA_DIR is not passed on: it stays /data (set in the image), where the app-data volume is.
     volumes:
       # covers/, instructions/ and catalog/ (the extracted Rebrickable files, about 6 GB)

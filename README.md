@@ -149,6 +149,7 @@ default.
 | `REBRICKABLE_ALLOWED_ORIGINS` | Origins the import may download from (https only)                                              |
 | `CATALOG_IMAGE_ORIGIN`        | The only origin set covers are downloaded from                                                 |
 | `UPC_BASE_URL`                | Barcode lookup service (tests point it at a mock)                                              |
+| `BRICKECONOMY_API_KEY`        | Your BrickEconomy Premium API key; unset, the integration is off (never stored in the app)     |
 | `APP_VERSION`                 | Release label, also sent in the import `User-Agent`                                            |
 | `E2E_DATABASE_URL`            | End-to-end tests only                                                                          |
 
