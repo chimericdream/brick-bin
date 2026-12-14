@@ -41,6 +41,7 @@ services:
       REBRICKABLE_ALLOWED_ORIGINS:
       CATALOG_IMAGE_ORIGIN:
       UPC_BASE_URL:
+      BRICKECONOMY_API_KEY:
       # DATA_DIR is not passed on: it stays /data (set in the image), where the app-data volume is.
     ports:
       - '${APP_PORT:-3000}:3000'
