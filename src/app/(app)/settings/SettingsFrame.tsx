@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  IconChartBar,
   IconChevronRight,
   IconDatabase,
   IconHistory,
@@ -36,6 +37,13 @@ const AREAS: { href: string; label: string; line: string; icon: Icon; admin?: bo
     label: 'Catalog',
     line: 'The LEGO catalog, from Rebrickable',
     icon: IconDatabase,
+    admin: true,
+  },
+  {
+    href: '/settings/brickeconomy',
+    label: 'BrickEconomy',
+    line: 'Values, and what is waiting to be sent',
+    icon: IconChartBar,
     admin: true,
   },
   {

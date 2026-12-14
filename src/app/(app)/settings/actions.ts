@@ -4,6 +4,7 @@ import { revalidatePath } from 'next/cache';
 
 import { createUser } from '@/server/auth/accounts';
 import { requireContext } from '@/server/auth/current';
+import { setUnknownCopies } from '@/server/data/be-sync';
 import { createBrand, deleteBrand, updateBrand } from '@/server/data/brands';
 import { assertAdmin } from '@/server/data/visibility';
 import { createLocation, deleteLocation, updateLocation } from '@/server/data/places';
@@ -169,5 +170,15 @@ export async function purgeTrashAction(kind: string, id: string) {
     if (!r.ok) return { error: r.error };
     // Files go only after the row delete has committed.
     for (const file of r.files) await removeStored(file);
+  });
+}
+
+// BrickEconomy ---------------------------------------------------------------
+
+/** What a sync does with copies in BrickEconomy that Brick Bin did not add. Admins only, audited. */
+export async function setUnknownCopiesAction(mode: string) {
+  return run('/settings/brickeconomy', async (ctx) => {
+    if (mode !== 'leave' && mode !== 'delete') return { error: 'Pick one of the two choices.' };
+    await setUnknownCopies(ctx, mode);
   });
 }

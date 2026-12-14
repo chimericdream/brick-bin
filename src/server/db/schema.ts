@@ -809,6 +809,12 @@ export const beRuns = pgTable(
     quotaBefore: integer('quota_before'),
     quotaAfter: integer('quota_after'),
     error: text('error'),
+    /** Copies the run set out to send, once its plan is made. Null until then (and for a refresh). */
+    planned: integer('planned'),
+    /** Copies dealt with so far, whether or not BrickEconomy took them. */
+    processed: integer('processed').notNull().default(0),
+    /** What the run is doing now, for the page to show. */
+    step: text('step'),
   },
   // One run at a time per household.
   (t) => [

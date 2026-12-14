@@ -124,6 +124,8 @@ interface Stats {
   pulls: number;
   notFound: number;
   errors: number;
+  /** Copies dealt with, whether or not BrickEconomy took them: the progress bar's numerator. */
+  processed: number;
   removedUnknown: { setNumber: string; condition: string | null; itemId: number | null }[];
 }
 const emptyStats = (): Stats => ({
@@ -134,8 +136,27 @@ const emptyStats = (): Stats => ({
   pulls: 0,
   notFound: 0,
   errors: 0,
+  processed: 0,
   removedUnknown: [],
 });
+
+/** How many copies a change covers. */
+export const copiesIn = (c: PendingChange): number =>
+  c.kind === 'add' ? c.copyIds.length : c.kind === 'remove_unknown' ? c.quantity : 1;
+
+/** What the page says the run is doing while it sends this change. */
+export function stepFor(c: PendingChange): string {
+  switch (c.kind) {
+    case 'add':
+      return `Adding ${c.setNumber}${c.copyIds.length > 1 ? ` (${c.copyIds.length} copies)` : ''}`;
+    case 'update':
+      return `Changing ${c.setNumber}`;
+    case 'remove':
+      return `Removing ${c.setNumber}`;
+    case 'remove_unknown':
+      return `Removing ${c.setNumber}, which Brick Bin did not add`;
+  }
+}
 
 /**
  * Starts a sync: creates the run row (so a second press is refused) and carries on in the
@@ -360,6 +381,7 @@ export async function runSync(ctx: DataContext, runId: string, deps: RunDeps): P
     // is empty), or when a recent pull is still current and nothing is waiting to be settled.
     if (needsOpeningPull(rows, settings.lastPullAt, now())) {
       await sleep(WRITE_GAP_MS);
+      await save({ step: 'Reading your collection' });
       await pull();
     }
 
@@ -378,9 +400,12 @@ export async function runSync(ctx: DataContext, runId: string, deps: RunDeps): P
     const budget = fresh.remaining - RESERVE_CALLS - 1;
     const { today, later } = splitByBudget(plan.changes, budget);
 
+    await save({ planned: today.reduce((n, c) => n + copiesIn(c), 0), step: 'Sending changes' });
     for (const change of today) {
       await sleep(WRITE_GAP_MS);
+      await save({ step: stepFor(change) });
       const stop = await execute(change);
+      stats.processed += copiesIn(change);
       await save();
       if (stop) throw new StopRun('failed', stop);
     }
@@ -390,6 +415,7 @@ export async function runSync(ctx: DataContext, runId: string, deps: RunDeps): P
       const left = await api.getUsage();
       if (left.remaining >= 1) {
         await sleep(WRITE_GAP_MS);
+        await save({ step: 'Reading your values' });
         await pull();
       }
     }

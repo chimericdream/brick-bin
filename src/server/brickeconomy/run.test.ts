@@ -71,6 +71,8 @@ describe('the first sync', () => {
     const run = await sync();
 
     expect(run).toMatchObject({ status: 'succeeded', adds: 5, pulls: 1, errors: 0 });
+    // The page's progress bar counts copies: all five were planned and all five dealt with.
+    expect(run).toMatchObject({ planned: 5, processed: 5, step: 'Reading your values' });
     // Three identical boxes are one call; the other two sets are one each.
     expect(be.calls.filter((c) => c === 'add')).toHaveLength(3);
     const rows = await listSyncRows(w.admin);

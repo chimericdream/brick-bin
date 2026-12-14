@@ -232,6 +232,8 @@ export interface BeOverview {
   attention: AttentionItem[];
   unknownMode: BeSettings['unknownCopies'];
   unknown: UnknownRow[];
+  /** When BrickEconomy's collection was last read, or null if it never was. */
+  lastPullAt: string | null;
   lastSyncAt: string | null;
   runs: RunView[];
   /** The run in progress, if any. */
@@ -256,6 +258,9 @@ export interface RunView {
   quotaBefore: number | null;
   quotaAfter: number | null;
   error: string | null;
+  planned: number | null;
+  processed: number;
+  step: string | null;
 }
 
 export const runView = (r: BeRunRow): RunView => ({
@@ -276,6 +281,9 @@ export const runView = (r: BeRunRow): RunView => ({
   quotaBefore: r.quotaBefore,
   quotaAfter: r.quotaAfter,
   error: r.error,
+  planned: r.planned,
+  processed: r.processed,
+  step: r.step,
 });
 
 interface CopyInfo {
@@ -541,6 +549,7 @@ export async function getBeOverview(ctx: DataContext, now = new Date()): Promise
       valueCents: u.copy.valueCents,
       action: u.action,
     })),
+    lastPullAt: settings.lastPullAt?.toISOString() ?? null,
     lastSyncAt: lastSync?.finishedAt?.toISOString() ?? null,
     runs: runRows.map(runView),
     running: running ? runView(running) : null,

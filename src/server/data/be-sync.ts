@@ -506,6 +506,9 @@ export type BeRunPatch = Partial<
     | 'removedUnknown'
     | 'quotaBefore'
     | 'quotaAfter'
+    | 'planned'
+    | 'processed'
+    | 'step'
   >
 >;
 
