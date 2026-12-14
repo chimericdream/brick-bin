@@ -1,7 +1,8 @@
 import { and, eq, sql } from 'drizzle-orm';
 
 import { effectiveCopyValue, type ValueSource } from '../../lib/value';
-import { brands, copies, sets, themes } from '../db/schema';
+import { currentBeValue } from '../brickeconomy/copy-value';
+import { beCopySync, brands, copies, setValues, sets, themes } from '../db/schema';
 import type { BuildState } from './completeness';
 import type { DataContext } from './context';
 import { assertNotRestricted, copyVisibilityCondition } from './visibility';
@@ -74,10 +75,24 @@ export async function getCollection(
       createdAt: copies.createdAt,
       missing: sql<number>`(select coalesce(sum(m.quantity), 0)::int from copy_missing_items m
         where m.copy_id = ${copies.id} and m.resolved_at is null)`,
+      // What BrickEconomy has said, so the totals use the same number the set page shows.
+      syncItemId: beCopySync.beItemId,
+      syncStatus: beCopySync.status,
+      syncCondition: beCopySync.sentCondition,
+      syncValue: beCopySync.beValueCents,
+      lookupAt: setValues.fetchedAt,
+      lookupNew: setValues.valueNewCents,
+      lookupUsed: setValues.valueUsedCents,
+      lookupRetail: setValues.retailPriceUsCents,
     })
     .from(copies)
     .innerJoin(sets, eq(sets.id, copies.setId))
     .innerJoin(brands, eq(brands.id, sets.brandId))
+    .leftJoin(beCopySync, eq(beCopySync.copyId, copies.id))
+    .leftJoin(
+      setValues,
+      and(eq(setValues.setId, sets.id), eq(setValues.householdId, ctx.householdId)),
+    )
     .where(and(copyVisibilityCondition(ctx)));
 
   const themeRows = await ctx.db
@@ -132,11 +147,29 @@ export async function getCollection(
       paidCents += r.paid;
       copiesWithPrice++;
     }
-    // Own number first, else what the retail price implies (src/lib/value.ts).
+    // Own number first, then BrickEconomy's, then what the retail price implies (src/lib/value.ts).
     const value = effectiveCopyValue({
       estimatedValueCents: r.estimated,
       sealed: r.buildState === 'sealed',
       retailPriceCents: r.retail,
+      beCopyValueCents: currentBeValue(
+        r.syncItemId === null || r.syncStatus === null || r.syncCondition === null
+          ? null
+          : {
+              beItemId: r.syncItemId,
+              status: r.syncStatus,
+              sentCondition: r.syncCondition,
+              beValueCents: r.syncValue,
+            },
+        { buildState: r.buildState, openMissingPieces: r.missing },
+      ),
+      beSet: r.lookupAt
+        ? {
+            valueNewCents: r.lookupNew,
+            valueUsedCents: r.lookupUsed,
+            retailPriceUsCents: r.lookupRetail,
+          }
+        : null,
     });
     const worth = value?.cents ?? null;
     if (value) {
