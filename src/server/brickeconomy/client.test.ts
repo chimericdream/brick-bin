@@ -125,7 +125,7 @@ describe('getSet', () => {
           name: 'Invented Castle',
           retired: false,
           retail_price_us: 849.99,
-          current_value_new: 950.00,
+          current_value_new: 950.0,
           extra_field_we_ignore: { nested: true },
         },
       }),
