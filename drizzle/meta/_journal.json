@@ -8,6 +8,27 @@
       "when": 1794877167666,
       "tag": "0000_regular_marvel_boy",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1797058705232,
+      "tag": "0001_powerful_romulus",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797059412362,
+      "tag": "0002_cloudy_paibok",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797230362901,
+      "tag": "0003_sharp_victor_mancha",
+      "breakpoints": true
     }
   ]
 }

@@ -6,8 +6,13 @@ import { LinkButton } from '@/components/Links';
 import { PageHead } from '@/components/layout/PageHead';
 import { Tag } from '@/components/sets/Badges';
 import { SetCover } from '@/components/sets/SetCover';
+import { ago } from '@/lib/ago';
 import { centsToInput, formatMoney } from '@/lib/money';
+import { VALUE_SOURCE_LABEL } from '@/lib/value';
 import { requireContext } from '@/server/auth/current';
+import { isBeConfigured } from '@/server/brickeconomy/config';
+import { getCopySyncStates } from '@/server/data/be-overview';
+import { beSetNumberFor } from '@/server/data/be-sync';
 import { lastEdit } from '@/server/data/audit';
 import { listCopiesForSet } from '@/server/data/copies';
 import { listInstructions } from '@/server/data/instructions';
@@ -15,11 +20,13 @@ import { boxNumber } from '@/server/catalog/reference';
 import { instructionsMaxBytes } from '@/server/instructions-config';
 import { listLocationOptions } from '@/server/data/places';
 import { getSet } from '@/server/data/sets';
+import { getSetValueView } from '@/server/data/values';
 import { listMembers } from '@/server/data/members';
 
 import { trashSetAction } from '../actions';
 import { CopiesPanel, type CopyView } from './CopiesPanel';
 import { InstructionsPanel, type InstructionView } from './InstructionsPanel';
+import { MarketValue, type MarketView } from './MarketValue';
 import { ResyncButton } from './ResyncButton';
 import classes from './Detail.module.css';
 
@@ -85,6 +92,52 @@ export default async function SetDetailPage({ params }: { params: Promise<{ id: 
         ? { label: `Find on ${brand.name} site`, href: brand.websiteUrl }
         : null;
 
+  // What a copy is worth is derived when it is shown (src/lib/value.ts): its own number first, then
+  // BrickEconomy's, then what the set's price implies. A kid's page never gets here with money.
+  const admin = ctx.viewer.role === 'admin';
+  const beOn = isBeConfigured();
+  const [valueView, syncStates] = await Promise.all([
+    restricted ? Promise.resolve(null) : getSetValueView(ctx, id),
+    admin && beOn ? getCopySyncStates(ctx, id) : Promise.resolve(null),
+  ]);
+  const valueOf = (c: (typeof cards)[number]) => {
+    const v = valueView?.byCopy.get(c.copy.id);
+    if (!v) return { value: '', note: null, freezable: false };
+    const valued = shortDate(c.copy.valuedOn);
+    const note =
+      v.source === 'own'
+        ? valued
+          ? `Your number, valued ${valued}`
+          : 'Your number'
+        : v.source === 'be'
+          ? v.readAt
+            ? `From BrickEconomy, ${ago(v.readAt)}`
+            : 'From BrickEconomy'
+          : VALUE_SOURCE_LABEL[v.source];
+    return { value: formatMoney(v.cents), note, freezable: v.source !== 'own' };
+  };
+  const fromBe = [...(valueView?.byCopy.values() ?? [])].some(
+    (v) => v.source.startsWith('be') || v.source === 'fallback_new',
+  );
+  // The block says what BrickEconomy's lookup found; an admin with a key can ask again.
+  const lookupNumber = beSetNumberFor(set);
+  const canRefresh = admin && beOn && brand.isLego && lookupNumber !== null;
+  const m = valueView?.market ?? null;
+  const market: MarketView | null = m
+    ? {
+        newText: formatMoney(m.valueNewCents) || null,
+        usedText: formatMoney(m.valueUsedCents) || null,
+        asOf: m.fetchedAt ? ago(m.fetchedAt) : null,
+        problem:
+          m.status === 'not_found'
+            ? 'BrickEconomy does not know this set number.'
+            : m.status === 'error'
+              ? 'The last lookup did not work, so these numbers may be out of date.'
+              : null,
+      }
+    : null;
+  const showMarket = !restricted && (market?.asOf != null || canRefresh);
+
   const copies: CopyView[] = cards.map((c) => ({
     id: c.copy.id,
     position: c.position,
@@ -100,9 +153,9 @@ export default async function SetDetailPage({ params }: { params: Promise<{ id: 
       ? null
       : {
           paid: formatMoney(c.copy.pricePaidCents),
-          value: formatMoney(c.copy.estimatedValueCents),
-          valued: shortDate(c.copy.valuedOn),
+          ...valueOf(c),
         },
+    sync: syncStates?.get(c.copy.id) ?? null,
     defaults: {
       ownerUserId: c.copy.ownerUserId,
       locationId: c.copy.locationId,
@@ -241,6 +294,8 @@ export default async function SetDetailPage({ params }: { params: Promise<{ id: 
         </div>
       </section>
 
+      {showMarket && <MarketValue setId={id} market={market} canRefresh={canRefresh} />}
+
       <CopiesPanel
         setId={id}
         copies={copies}
@@ -248,6 +303,13 @@ export default async function SetDetailPage({ params }: { params: Promise<{ id: 
         members={members.map((m) => ({ value: m.id, label: m.name }))}
         locations={locations}
       />
+
+      {fromBe && !showMarket && (
+        <p className={classes.small}>
+          Values from <a href="https://www.brickeconomy.com/">BrickEconomy</a>. Estimates, not
+          financial advice.
+        </p>
+      )}
 
       <InstructionsPanel
         setId={id}

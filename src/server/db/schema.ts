@@ -694,3 +694,161 @@ export const wishlistPurchases = pgTable(
     index('wishlist_purchases_user_idx').on(t.userId),
   ],
 );
+
+// ---------------------------------------------------------------------------
+// BrickEconomy (docs/BRICKECONOMY_PLAN.md section 4)
+// ---------------------------------------------------------------------------
+
+export const beSyncStatus = pgEnum('be_sync_status', ['synced', 'error', 'not_found', 'uncertain']);
+
+/**
+ * One row per copy we have pushed (or tried to push) to BrickEconomy: what we last sent, and its id
+ * there. The pending changes are derived by comparing this with each copy's current state, so there
+ * is no "dirty" flag to keep up to date. The copy is `on delete set null` on purpose: purging a
+ * trashed copy must not lose the item id needed to remove it from BrickEconomy.
+ */
+export const beCopySync = pgTable(
+  'be_copy_sync',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    householdId: uuid('household_id')
+      .notNull()
+      .references(() => households.id, { onDelete: 'cascade' }),
+    copyId: uuid('copy_id').references(() => copies.id, { onDelete: 'set null' }),
+    /** BrickEconomy's id for the copy. Null until an add has succeeded. */
+    beItemId: bigint('be_item_id', { mode: 'number' }),
+    /** The set number last sent, or attempted. */
+    sentSetNumber: text('sent_set_number').notNull(),
+    /** `new`, `used_as_new`, `used_complete` or `used_incomplete`. */
+    sentCondition: text('sent_condition').notNull(),
+    sentAt: timestamp('sent_at', { withTimezone: true }),
+    status: beSyncStatus('status').notNull().default('synced'),
+    lastAttemptAt: timestamp('last_attempt_at', { withTimezone: true }),
+    lastError: text('last_error'),
+    /** From the latest collection pull. */
+    beValueCents: integer('be_value_cents'),
+    beRetired: boolean('be_retired'),
+    beValueAt: timestamp('be_value_at', { withTimezone: true }),
+    ...stamps(),
+  },
+  (t) => [
+    index('be_copy_sync_household_idx').on(t.householdId),
+    // Null copy ids (purged copies) and null item ids (adds that have not worked) may repeat.
+    uniqueIndex('be_copy_sync_copy_idx').on(t.copyId),
+    uniqueIndex('be_copy_sync_item_idx').on(t.householdId, t.beItemId),
+  ],
+);
+
+export const beLookupStatus = pgEnum('be_lookup_status', ['ok', 'not_found', 'error']);
+
+/** What a single-set lookup (`set/{number}`) last returned. The fallback for sets the pull does not value. */
+export const setValues = pgTable(
+  'set_values',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    householdId: uuid('household_id')
+      .notNull()
+      .references(() => households.id, { onDelete: 'cascade' }),
+    setId: uuid('set_id')
+      .notNull()
+      .references(() => sets.id, { onDelete: 'cascade' }),
+    /** The number we asked for. */
+    beSetNumber: text('be_set_number').notNull(),
+    status: beLookupStatus('status').notNull(),
+    fetchedAt: timestamp('fetched_at', { withTimezone: true }),
+    lastAttemptAt: timestamp('last_attempt_at', { withTimezone: true }),
+    lastError: text('last_error'),
+    valueNewCents: integer('value_new_cents'),
+    valueUsedCents: integer('value_used_cents'),
+    valueUsedLowCents: integer('value_used_low_cents'),
+    valueUsedHighCents: integer('value_used_high_cents'),
+    retired: boolean('retired'),
+    retiredDate: date('retired_date', { mode: 'string' }),
+    retailPriceUsCents: integer('retail_price_us_cents'),
+    ...stamps(),
+  },
+  (t) => [uniqueIndex('set_values_set_idx').on(t.householdId, t.setId)],
+);
+
+export const beRunKind = pgEnum('be_run_kind', ['sync', 'refresh']);
+export const beRunStatus = pgEnum('be_run_status', [
+  'running',
+  'succeeded',
+  'failed',
+  'stopped_quota',
+]);
+
+/** One row per press of Sync or Refresh. Like `catalog_runs`, but per household. */
+export const beRuns = pgTable(
+  'be_runs',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    householdId: uuid('household_id')
+      .notNull()
+      .references(() => households.id, { onDelete: 'cascade' }),
+    kind: beRunKind('kind').notNull(),
+    startedAt: timestamp('started_at', { withTimezone: true }).notNull().defaultNow(),
+    finishedAt: timestamp('finished_at', { withTimezone: true }),
+    status: beRunStatus('status').notNull().default('running'),
+    startedByUserId: uuid('started_by_user_id').references(() => users.id, {
+      onDelete: 'set null',
+    }),
+    adds: integer('adds').notNull().default(0),
+    updates: integer('updates').notNull().default(0),
+    removes: integer('removes').notNull().default(0),
+    unknownRemoved: integer('unknown_removed').notNull().default(0),
+    pulls: integer('pulls').notNull().default(0),
+    lookups: integer('lookups').notNull().default(0),
+    notFound: integer('not_found').notNull().default(0),
+    errors: integer('errors').notNull().default(0),
+    /** Set number, condition and item id of each unknown copy removed, so it can be re-added by hand. */
+    removedUnknown: jsonb('removed_unknown')
+      .$type<{ setNumber: string; condition: string | null; itemId: number | null }[]>()
+      .notNull()
+      .default([]),
+    quotaBefore: integer('quota_before'),
+    quotaAfter: integer('quota_after'),
+    error: text('error'),
+    /** Copies the run set out to send, once its plan is made. Null until then (and for a refresh). */
+    planned: integer('planned'),
+    /** Copies dealt with so far, whether or not BrickEconomy took them. */
+    processed: integer('processed').notNull().default(0),
+    /** What the run is doing now, for the page to show. */
+    step: text('step'),
+  },
+  // One run at a time per household.
+  (t) => [
+    uniqueIndex('be_runs_one_running')
+      .on(t.householdId)
+      .where(sql`${t.status} = 'running'`),
+    index('be_runs_household_idx').on(t.householdId, t.startedAt),
+  ],
+);
+
+export const beUnknownCopies = pgEnum('be_unknown_copies', ['leave', 'delete']);
+
+/** One row per household, made on first save; no row means the defaults. */
+export const beSettings = pgTable('be_settings', {
+  householdId: uuid('household_id')
+    .primaryKey()
+    .references(() => households.id, { onDelete: 'cascade' }),
+  /** What to do with copies in BrickEconomy that Brick Bin did not add. */
+  unknownCopies: beUnknownCopies('unknown_copies').notNull().default('leave'),
+  /** The latest collection pull: when, whether it held copies of ours, and the copies that were not. */
+  lastPullAt: timestamp('last_pull_at', { withTimezone: true }),
+  lastPullConfirmsOurs: boolean('last_pull_confirms_ours').notNull().default(false),
+  lastPullUnknown: jsonb('last_pull_unknown')
+    .$type<
+      {
+        itemId: number | null;
+        setNumber: string;
+        condition: string | null;
+        valueCents: number | null;
+        retired: boolean | null;
+      }[]
+    >()
+    .notNull()
+    .default([]),
+  ...authorship(),
+  ...stamps(),
+});

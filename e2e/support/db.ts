@@ -63,6 +63,8 @@ export async function resetCatalog(): Promise<void> {
   await sql`truncate sets, tags, themes, locations, wishlist_items restart identity cascade`;
   await sql`delete from brands where household_id = ${hh} and is_lego = false`;
   await sql`truncate audit_log`;
+  // BrickEconomy state hangs off sets and copies (cascade) or the household (no cascade from truncate).
+  await sql`truncate be_copy_sync, set_values, be_runs, be_settings`;
   // The reference catalog and the import history are global, so they reset too.
   await sql`truncate catalog_runs, catalog_files, catalog_part_images, rb_themes, rb_colors, rb_part_categories, rb_parts, rb_part_relationships, rb_elements, rb_sets, rb_minifigs, rb_inventories, rb_inventory_parts, rb_inventory_minifigs, rb_inventory_sets, rb_color_mappings, rb_part_mappings, rb_set_mappings`;
   for (const dir of ['catalog', 'instructions', 'covers']) {

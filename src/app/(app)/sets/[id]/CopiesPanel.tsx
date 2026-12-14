@@ -18,10 +18,14 @@ import { Note } from '@/components/Note';
 import { CompletenessBadge, StateTag, missingLabel, tagClass } from '@/components/sets/Badges';
 import type { BuildState, Completeness } from '@/server/data/completeness';
 
+import type { CopySyncState } from '@/server/data/be-overview';
+
 import { saveCopyAction, trashCopyAction, type ActionState } from '../actions';
 import { CopyFields, type CopyDefaults, type Option } from '../CopyFields';
 import { HowMany } from '../HowMany';
 import { BuildStateControl } from './BuildStateControl';
+import { FreezeButton } from './FreezeButton';
+import { SyncLine } from './SyncLine';
 import classes from './Detail.module.css';
 
 export interface CopyView {
@@ -36,7 +40,15 @@ export interface CopyView {
   conditionNotes: string | null;
   acquiredOn: string | null;
   /** Null for restricted viewers: money never reaches them. */
-  money: { paid: string; value: string; valued: string | null } | null;
+  money: {
+    paid: string;
+    value: string;
+    note: string | null;
+    /** The value shown is derived, so it can be kept as the copy's own. */
+    freezable: boolean;
+  } | null;
+  /** Where the copy stands with BrickEconomy. Admins only, and only when a key is set. */
+  sync: CopySyncState | null;
   defaults: CopyDefaults;
 }
 
@@ -237,8 +249,13 @@ export function CopiesPanel({ setId, copies, canEdit, members, locations }: Prop
                   <b className="app-num">
                     {copy.money.paid || '—'} / {copy.money.value || '—'}
                   </b>
-                  {copy.money.valued && (
-                    <span className={classes.small}>valued {copy.money.valued}</span>
+                  {copy.money.note && (
+                    <>
+                      <span className={classes.small}>{copy.money.note}</span>
+                    </>
+                  )}
+                  {canEdit && copy.money.freezable && (
+                    <FreezeButton setId={setId} copyId={copy.id} />
                   )}
                 </dd>
               </>
@@ -249,6 +266,8 @@ export function CopiesPanel({ setId, copies, canEdit, members, locations }: Prop
               </>
             )}
           </dl>
+
+          {copy.sync && <SyncLine state={copy.sync} buildState={copy.buildState} setId={setId} />}
 
           {canEdit && (
             <div className={classes.copyActions}>

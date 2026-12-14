@@ -22,6 +22,13 @@
   background: var(--app-danger-bg);
   color: var(--app-danger-text);
   font-weight: 600;
+
+  /* The error note wraps its text in a div, so its heading needs its own line. */
+  & > div > b:first-child,
+  & > div > strong:first-child {
+    display: block;
+    margin-bottom: 2px;
+  }
 }
 
 .icon {

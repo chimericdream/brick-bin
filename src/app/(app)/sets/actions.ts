@@ -13,6 +13,7 @@ import { findOrCreateThemeChain } from '@/server/data/themes';
 import type { BuildState } from '@/server/data/completeness';
 import {
   addCopies,
+  freezeCopyValue,
   setBuildState,
   trashCopy,
   updateCopy,
@@ -231,4 +232,18 @@ export async function resyncApplyAction(
   } catch (e) {
     return { error: message(e) };
   }
+}
+
+/** "Freeze this value" on a copy card: keep the number shown as the copy's own. */
+export async function freezeValueAction(setId: string, copyId: string): Promise<ActionState> {
+  const { ctx } = await requireContext();
+  try {
+    await freezeCopyValue(ctx, copyId);
+  } catch (e) {
+    return { error: message(e) };
+  }
+  revalidatePath(`/sets/${setId}`);
+  revalidatePath('/sets');
+  revalidatePath('/collection');
+  return { saved: true };
 }

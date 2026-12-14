@@ -101,6 +101,43 @@ describe('breakdowns', () => {
   });
 });
 
+describe('derived values', () => {
+  it("values a copy from its set's retail price when nobody typed a number", async () => {
+    const a = await mk({ retailPriceCents: 20_000 });
+    await addCopies(w.admin, a.id, { buildState: 'sealed' }); // retail price: 20,000
+    await addCopies(w.admin, a.id, { buildState: 'built' }); // 75% of retail: 15,000
+    await addCopies(w.admin, a.id, {
+      buildState: 'built',
+      estimatedValueCents: 4_000,
+      valuedOn: '2026-10-01',
+    }); // their own number wins
+    const b = await mk({}); // no retail price and no number: not valued
+    await addCopies(w.admin, b.id, {});
+    const c = await getCollection(w.admin, NOW);
+    expect(c).toMatchObject({
+      estimatedCents: 39_000,
+      copiesWithEstimate: 3,
+      valueSources: { own: 1, retail: 1, fallback_retail: 1 },
+    });
+    // Only "not valued" lists; derived values and a fresh typed one are never stale.
+    expect(c.staleValues.map((s) => [s.setName, s.estimatedCents])).toEqual([[b.name, null]]);
+  });
+
+  it('compares paid and value only over copies that have both, derived values included', async () => {
+    const a = await mk({ retailPriceCents: 20_000 });
+    await addCopies(w.admin, a.id, { buildState: 'sealed', pricePaidCents: 18_000 });
+    const c = await getCollection(w.admin, NOW);
+    expect(c.differenceCents).toBe(2_000);
+  });
+
+  it('puts derived values into the brand and theme breakdowns too', async () => {
+    const a = await mk({ retailPriceCents: 10_000 });
+    await addCopies(w.admin, a.id, { buildState: 'sealed' });
+    const c = await getCollection(w.admin, NOW);
+    expect(c.byBrand.map((x) => [x.name, x.estimatedCents])).toEqual([['LEGO', 10_000]]);
+  });
+});
+
 describe('stale values', () => {
   it('lists copies with no estimate or one older than a year, never-valued first then oldest', async () => {
     const a = await mk({ name: 'A' });

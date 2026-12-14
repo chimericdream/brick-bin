@@ -15,6 +15,7 @@ import { BUILD_STATES, completenessOf, type BuildState } from './completeness';
 import type { DataContext } from './context';
 import { isUuid } from './ids';
 import { openMissingByCopy } from './missing';
+import { getSetValueView } from './values';
 import {
   assertCanWrite,
   copyVisibilityCondition,
@@ -204,6 +205,39 @@ export async function setBuildState(ctx: DataContext, id: string, state: BuildSt
       changes: { buildState: [before.buildState, next] },
     });
     return row!;
+  });
+}
+
+/**
+ * "Freeze this value": turns the number shown for a copy (BrickEconomy's, or the retail-price rule's)
+ * into the copy's own number, dated today, so it stops moving. A copy that already has its own number
+ * is left alone. Audited like any other edit to the copy.
+ */
+export async function freezeCopyValue(ctx: DataContext, id: string) {
+  assertCanWrite(ctx);
+  const copy = await loadCopy(ctx.db, ctx, id);
+  if (!copy) throw new Error('Copy not found');
+  if (copy.estimatedValueCents !== null) throw new Error('This copy already has your own value.');
+  const shown = (await getSetValueView(ctx, copy.setId)).byCopy.get(id);
+  if (!shown) throw new Error('This copy has no value to keep.');
+  const today = new Date().toISOString().slice(0, 10);
+  return ctx.db.transaction(async (tx) => {
+    const [row] = await tx
+      .update(copies)
+      .set({ estimatedValueCents: shown.cents, valuedOn: today, ...stampUpdate(ctx) })
+      .where(and(eq(copies.id, id), isNull(copies.estimatedValueCents)))
+      .returning();
+    if (!row) throw new Error('This copy already has your own value.');
+    await recordAudit(tx, ctx, {
+      entityType: 'copy',
+      entityId: id,
+      action: 'update',
+      changes: {
+        estimatedValueCents: [null, shown.cents],
+        valuedOn: [copy.valuedOn ?? null, today],
+      },
+    });
+    return row;
   });
 }
 

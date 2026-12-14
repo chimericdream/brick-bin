@@ -12,6 +12,8 @@ const ENTITY: Record<string, string> = {
   tag: 'tag',
   user: 'person',
   catalog_run: 'catalog import',
+  be_run: 'BrickEconomy sync',
+  be_settings: 'BrickEconomy settings',
 };
 
 const FIELD: Record<string, string> = {

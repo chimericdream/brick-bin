@@ -8,8 +8,9 @@ import { TableScroll } from '@/components/ui/TableScroll';
 import ui from '@/components/ui/ui.module.css';
 import { formatMoney } from '@/lib/money';
 import { requireContext } from '@/server/auth/current';
-import { getCollection, type Breakdown } from '@/server/data/collection';
+import { getCollection, type Breakdown, type CollectionSummary } from '@/server/data/collection';
 import { BUILD_STATES } from '@/server/data/completeness';
+import { USED_FALLBACK_RATIO } from '@/lib/value';
 
 import classes from './Collection.module.css';
 
@@ -69,6 +70,20 @@ function Table({ title, rows }: { title: string; rows: Breakdown[] }) {
   );
 }
 
+/** Where the estimated total comes from: "18 yours, 15 at 75% of retail". */
+function valueSummary(c: CollectionSummary): string {
+  const n = c.valueSources;
+  const fallback = (n.fallback_new ?? 0) + (n.fallback_retail ?? 0);
+  const brickEconomy = (n.be ?? 0) + (n.be_new ?? 0) + (n.be_used ?? 0);
+  const parts = [
+    n.own ? `${n.own} yours` : null,
+    brickEconomy ? `${brickEconomy} from BrickEconomy` : null,
+    n.retail ? `${n.retail} at retail price` : null,
+    fallback ? `${fallback} at ${Math.round(USED_FALLBACK_RATIO * 100)}% of new or retail` : null,
+  ].filter(Boolean);
+  return `${c.copiesWithEstimate} of ${c.copies} copies valued${parts.length ? `: ${parts.join(', ')}` : ''}`;
+}
+
 export default async function CollectionPage() {
   const { ctx } = await requireContext();
   // Money and totals are for members and admins; kid profiles never get this page.
@@ -101,9 +116,7 @@ export default async function CollectionPage() {
         <div>
           <dt>Estimated value</dt>
           <dd className={classes.figure}>{formatMoney(c.estimatedCents)}</dd>
-          <dd className={classes.covers}>
-            {c.copiesWithEstimate} of {c.copies} copies have an estimate
-          </dd>
+          <dd className={classes.covers}>{valueSummary(c)}</dd>
         </div>
         <div>
           <dt>Difference</dt>
@@ -114,10 +127,23 @@ export default async function CollectionPage() {
           <dd className={classes.covers}>Over copies that have both numbers</dd>
         </div>
       </dl>
+      {(c.valueSources.be ?? 0) +
+        (c.valueSources.be_new ?? 0) +
+        (c.valueSources.be_used ?? 0) +
+        (c.valueSources.fallback_new ?? 0) >
+        0 && (
+        <p className={ui.small}>
+          Values from <a href="https://www.brickeconomy.com/">BrickEconomy</a>. Estimates, not
+          financial advice.
+        </p>
+      )}
 
       {c.copies === 0 ? (
         <EmptyState title="Nothing to total yet.">
-          <p>Add a set with a copy, and give the copy a price paid and an estimated value.</p>
+          <p>
+            Add a set with a copy. Give the copy a price paid and an estimated value, or give the
+            set a retail price and the value follows from it.
+          </p>
         </EmptyState>
       ) : (
         <div className={classes.blocks}>
@@ -206,7 +232,8 @@ export default async function CollectionPage() {
               </div>
               {c.staleValues.length > 0 && (
                 <p className={ui.small}>
-                  Copies whose estimate is missing or old. Open one and edit the copy to set it.
+                  Copies with no value, or whose own value is old. Open one and edit the copy to set
+                  it.
                 </p>
               )}
             </div>

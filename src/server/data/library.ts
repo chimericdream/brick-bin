@@ -1,6 +1,17 @@
 import { and, asc, desc, eq, gte, inArray, isNull, lte, or, sql, type SQL } from 'drizzle-orm';
 
-import { brands, copies, setInstructions, setTags, sets, tags, themes } from '../db/schema';
+import { USED_FALLBACK_RATIO } from '../../lib/value';
+import {
+  beCopySync,
+  brands,
+  copies,
+  setInstructions,
+  setTags,
+  setValues,
+  sets,
+  tags,
+  themes,
+} from '../db/schema';
 import { completenessOf, type BuildState, type Completeness } from './completeness';
 import type { DataContext } from './context';
 import {
@@ -19,6 +30,44 @@ const missingCount = sql`(select coalesce(sum(m.quantity), 0) from copy_missing_
   where m.copy_id = ${copies.id} and m.resolved_at is null)`;
 
 const notSealed = sql`${copies.buildState} <> 'sealed'`;
+
+/**
+ * What BrickEconomy calls a copy, from its build state and open missing pieces: the SQL twin of
+ * `beCondition` in `src/server/brickeconomy/condition.ts`.
+ */
+const beConditionSql = sql`(case
+  when ${copies.buildState} = 'sealed' then 'new'
+  when ${copies.buildState} = 'mixed' or ${missingCount} > 0 then 'used_incomplete'
+  when ${copies.buildState} = 'opened' then 'used_as_new'
+  else 'used_complete'
+end)`;
+
+/** BrickEconomy's number for a copy, only while it was sent in the condition the copy has now. */
+const beCopyValueSql = sql`(case
+  when ${beCopySync.beItemId} is not null and ${beCopySync.status} = 'synced'
+    and ${beCopySync.beValueCents} is not null and ${beCopySync.sentCondition} = ${beConditionSql}
+  then ${beCopySync.beValueCents}
+end)`;
+
+/** The single-set lookup's figures count only once a lookup has worked (`fetched_at` is set). */
+const lookupNew = sql`(case when ${setValues.fetchedAt} is not null then ${setValues.valueNewCents} end)`;
+const lookupUsed = sql`(case when ${setValues.fetchedAt} is not null then ${setValues.valueUsedCents} end)`;
+const lookupRetail = sql`(case when ${setValues.fetchedAt} is not null then ${setValues.retailPriceUsCents} end)`;
+
+/**
+ * A copy's value for sorting: the same rule as `effectiveCopyValue` in `src/lib/value.ts`, in SQL.
+ * The copy's own number, then BrickEconomy's number for it, then the set's new price (BrickEconomy's,
+ * else the retail price) for a sealed copy, or BrickEconomy's used price, else the used fraction of
+ * the new price, for any other. `library.test.ts` checks the two agree. It reads `copies`, `sets`,
+ * `be_copy_sync` and `set_values`, so the query it sits in must join those.
+ */
+const newPrice = sql`coalesce(${lookupNew}, ${sets.retailPriceCents}, ${lookupRetail})`;
+const effectiveCopyValueSql = sql`case
+  when ${copies.estimatedValueCents} is not null then ${copies.estimatedValueCents}
+  when ${beCopyValueSql} is not null then ${beCopyValueSql}
+  when ${copies.buildState} = 'sealed' then ${newPrice}
+  else coalesce(${lookupUsed}, round(${newPrice} * ${sql.raw(String(USED_FALLBACK_RATIO))})::int)
+end`;
 
 const completenessSql: Record<CompletenessFilter, SQL> = {
   missing: sql`(${notSealed} and ${missingCount} > 0)`,
@@ -203,7 +252,10 @@ const orderBy = (f: LibraryFilters, ctx: DataContext) => {
       // Restricted viewers never reach this branch (parseLibraryFilters falls back to name).
       if (isRestricted(ctx)) return tie;
       return [
-        sql`(select coalesce(sum(${copies.estimatedValueCents}), 0) from ${copies}
+        sql`(select coalesce(sum(${effectiveCopyValueSql}), 0) from ${copies}
+          left join ${beCopySync} on ${beCopySync.copyId} = ${copies.id}
+          left join ${setValues} on ${setValues.setId} = ${copies.setId}
+            and ${setValues.householdId} = ${copies.householdId}
           where ${copies.setId} = ${sets.id} and ${copies.deletedAt} is null) desc`,
         ...tie,
       ];

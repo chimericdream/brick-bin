@@ -1,6 +1,8 @@
 import { and, eq, sql } from 'drizzle-orm';
 
-import { brands, copies, sets, themes } from '../db/schema';
+import { effectiveCopyValue, type ValueSource } from '../../lib/value';
+import { currentBeValue } from '../brickeconomy/copy-value';
+import { beCopySync, brands, copies, setValues, sets, themes } from '../db/schema';
 import type { BuildState } from './completeness';
 import type { DataContext } from './context';
 import { assertNotRestricted, copyVisibilityCondition } from './visibility';
@@ -26,11 +28,14 @@ export interface CollectionSummary {
   differenceCents: number;
   /** How many copies have each number, so the totals can say what they cover. */
   copiesWithPrice: number;
+  /** Copies with a value of any kind: their own, BrickEconomy's, or the retail-price fallback. */
   copiesWithEstimate: number;
+  /** How many copies each kind of value stands behind, so the page can say where the total comes from. */
+  valueSources: Partial<Record<ValueSource, number>>;
   byBrand: Breakdown[];
   byTheme: Breakdown[];
   byState: { state: BuildState; copies: number }[];
-  /** Copies whose estimated value is missing, or was set more than a year ago. */
+  /** Copies with no value at all, or whose own typed value was set more than a year ago. */
   staleValues: {
     copyId: string;
     setId: string;
@@ -62,6 +67,7 @@ export async function getCollection(
       brandName: brands.name,
       themeId: sets.themeId,
       pieceCount: sets.pieceCount,
+      retail: sets.retailPriceCents,
       buildState: copies.buildState,
       paid: copies.pricePaidCents,
       estimated: copies.estimatedValueCents,
@@ -69,10 +75,24 @@ export async function getCollection(
       createdAt: copies.createdAt,
       missing: sql<number>`(select coalesce(sum(m.quantity), 0)::int from copy_missing_items m
         where m.copy_id = ${copies.id} and m.resolved_at is null)`,
+      // What BrickEconomy has said, so the totals use the same number the set page shows.
+      syncItemId: beCopySync.beItemId,
+      syncStatus: beCopySync.status,
+      syncCondition: beCopySync.sentCondition,
+      syncValue: beCopySync.beValueCents,
+      lookupAt: setValues.fetchedAt,
+      lookupNew: setValues.valueNewCents,
+      lookupUsed: setValues.valueUsedCents,
+      lookupRetail: setValues.retailPriceUsCents,
     })
     .from(copies)
     .innerJoin(sets, eq(sets.id, copies.setId))
     .innerJoin(brands, eq(brands.id, sets.brandId))
+    .leftJoin(beCopySync, eq(beCopySync.copyId, copies.id))
+    .leftJoin(
+      setValues,
+      and(eq(setValues.setId, sets.id), eq(setValues.householdId, ctx.householdId)),
+    )
     .where(and(copyVisibilityCondition(ctx)));
 
   const themeRows = await ctx.db
@@ -115,6 +135,7 @@ export async function getCollection(
   let estimatedWithBoth = 0;
   let copiesWithPrice = 0;
   let copiesWithEstimate = 0;
+  const valueSources: Partial<Record<ValueSource, number>> = {};
   let pieces = 0;
   const missing = { copies: 0, pieces: 0 };
   const stale: CollectionSummary['staleValues'] = [];
@@ -126,16 +147,42 @@ export async function getCollection(
       paidCents += r.paid;
       copiesWithPrice++;
     }
-    if (r.estimated !== null) {
-      estimatedCents += r.estimated;
+    // Own number first, then BrickEconomy's, then what the retail price implies (src/lib/value.ts).
+    const value = effectiveCopyValue({
+      estimatedValueCents: r.estimated,
+      sealed: r.buildState === 'sealed',
+      retailPriceCents: r.retail,
+      beCopyValueCents: currentBeValue(
+        r.syncItemId === null || r.syncStatus === null || r.syncCondition === null
+          ? null
+          : {
+              beItemId: r.syncItemId,
+              status: r.syncStatus,
+              sentCondition: r.syncCondition,
+              beValueCents: r.syncValue,
+            },
+        { buildState: r.buildState, openMissingPieces: r.missing },
+      ),
+      beSet: r.lookupAt
+        ? {
+            valueNewCents: r.lookupNew,
+            valueUsedCents: r.lookupUsed,
+            retailPriceUsCents: r.lookupRetail,
+          }
+        : null,
+    });
+    const worth = value?.cents ?? null;
+    if (value) {
+      estimatedCents += value.cents;
       copiesWithEstimate++;
+      valueSources[value.source] = (valueSources[value.source] ?? 0) + 1;
     }
-    if (r.paid !== null && r.estimated !== null) {
+    if (r.paid !== null && worth !== null) {
       paidWithBoth += r.paid;
-      estimatedWithBoth += r.estimated;
+      estimatedWithBoth += worth;
     }
-    bucket(brandMap, r.brandName, r);
-    bucket(themeMap, rootName(r.themeId), r);
+    bucket(brandMap, r.brandName, { paid: r.paid, estimated: worth });
+    bucket(themeMap, rootName(r.themeId), { paid: r.paid, estimated: worth });
     stateCount.set(r.buildState, (stateCount.get(r.buildState) ?? 0) + 1);
     if (r.buildState === 'sealed') {
       const s = sealedBySet.get(r.setId) ?? { setId: r.setId, name: r.setName, copies: 0 };
@@ -146,12 +193,14 @@ export async function getCollection(
       missing.copies += 1;
       missing.pieces += r.missing;
     }
-    if (r.estimated === null || r.valuedOn === null || r.valuedOn < cutoff) {
+    // A derived value is as fresh as the data behind it; only a typed number can go stale.
+    const own = value?.source === 'own';
+    if (!value || (own && (r.valuedOn === null || r.valuedOn < cutoff))) {
       stale.push({
         copyId: r.copyId,
         setId: r.setId,
         setName: r.setName,
-        estimatedCents: r.estimated,
+        estimatedCents: worth,
         valuedOn: r.valuedOn,
       });
     }
@@ -169,6 +218,7 @@ export async function getCollection(
     differenceCents: estimatedWithBoth - paidWithBoth,
     copiesWithPrice,
     copiesWithEstimate,
+    valueSources,
     byBrand: [...brandMap.values()].toSorted(byValue),
     byTheme: [...themeMap.values()].toSorted(byValue),
     byState: [...stateCount]

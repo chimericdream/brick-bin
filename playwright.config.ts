@@ -1,6 +1,14 @@
 import { defineConfig, devices } from '@playwright/test';
 
-import { APP_PORT, BASE_URL, DATA_DIR, DATABASE_URL, MOCK_URL } from './e2e/support/env';
+import { BE_KEY } from './e2e/support/brickeconomy-mock';
+import {
+  APP_PORT,
+  BASE_URL,
+  BE_MOCK_URL,
+  DATA_DIR,
+  DATABASE_URL,
+  MOCK_URL,
+} from './e2e/support/env';
 import { ADMIN } from './e2e/support/roles';
 
 const ci = !!process.env.CI;
@@ -73,6 +81,9 @@ export default defineConfig({
         REBRICKABLE_DOWNLOADS_PAGE: `${MOCK_URL}/downloads/`,
         CATALOG_IMAGE_ORIGIN: MOCK_URL,
         UPC_BASE_URL: `${MOCK_URL}/upc`,
+        // BrickEconomy is a mock on loopback; no test ever contacts brickeconomy.com.
+        BRICKECONOMY_API_KEY: BE_KEY,
+        BRICKECONOMY_BASE_URL: `${BE_MOCK_URL}/api/v1`,
         // A small cap, so the size limit can be tested with a small file.
         INSTRUCTIONS_MAX_MB: '1',
         ...(process.env.E2E_SKIP_BUILD ? { E2E_SKIP_BUILD: process.env.E2E_SKIP_BUILD } : {}),
