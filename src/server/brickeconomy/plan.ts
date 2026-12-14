@@ -97,6 +97,11 @@ export interface SyncPlanInput {
   unknownMode?: UnknownMode;
   /** True only when the latest pull contained at least one copy of ours (the safeguard for deleting). */
   pullConfirmsOurs?: boolean;
+  /**
+   * How many unknown copies the admin agreed to remove. Delete mode removes none when more than this
+   * are found (the pull may have found copies that appeared after they looked). Omit for no limit.
+   */
+  confirmedUnknownRemovals?: number;
   now: Date;
 }
 
@@ -220,7 +225,10 @@ export function planSync(input: SyncPlanInput): SyncPlan {
 
   // Copies BrickEconomy has that we did not add.
   const mode = input.unknownMode ?? 'leave';
-  const safe = input.pullConfirmsOurs === true;
+  const confirmed = input.confirmedUnknownRemovals;
+  const safe =
+    input.pullConfirmsOurs === true &&
+    (confirmed === undefined || (input.unknown ?? []).length <= confirmed);
   const unknown: UnknownEntry[] = [];
   const unknownRemovals: Extract<PendingChange, { kind: 'remove_unknown' }>[] = [];
   const detailLess = new Map<string, number>();
@@ -335,7 +343,12 @@ export interface Settlement {
  * the rest to retry. Done before any unknown copy is removed, so the Delete setting can never remove
  * a copy we just made.
  */
-export function settleUncertain(rows: SyncRow[], unknown: PulledCopy[]): Settlement {
+export function settleUncertain(
+  rows: SyncRow[],
+  unknown: PulledCopy[],
+  /** Item ids the previous pull already showed as unknown: those were there before our add. */
+  before: ReadonlySet<number> = new Set(),
+): Settlement {
   const uncertain = rows.filter(
     (r) => r.status === 'uncertain' && r.beItemId === null && r.copyId !== null,
   );
@@ -350,7 +363,13 @@ export function settleUncertain(rows: SyncRow[], unknown: PulledCopy[]): Settlem
   for (const [key, copyIds] of groups) {
     const [setNumber, condition] = key.split('\u0000');
     const candidates = unknown
-      .filter((u) => u.itemId !== null && u.setNumber === setNumber && u.condition === condition)
+      .filter(
+        (u) =>
+          u.itemId !== null &&
+          !before.has(u.itemId) &&
+          u.setNumber === setNumber &&
+          u.condition === condition,
+      )
       .toSorted((a, b) => a.itemId! - b.itemId!);
     copyIds.toSorted(byText).forEach((copyId, i) => {
       const c = candidates[i];

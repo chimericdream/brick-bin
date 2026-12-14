@@ -30,7 +30,8 @@ beforeEach(async () => {
   n = 0;
 });
 
-const deps = (): RunDeps => ({
+const deps = (over: Partial<RunDeps> = {}): RunDeps => ({
+  ...over,
   api: be.api(),
   now: () => new Date(clock),
   sleep: async (ms) => {
@@ -58,9 +59,9 @@ async function lego(
   return { set, ids, beNumber: `${setNumber}-1` };
 }
 
-const sync = async () => {
+const sync = async (over: Partial<RunDeps> = {}) => {
   const id = await startBeRun(w.admin, 'sync', clock);
-  await runSync(w.admin, id, deps());
+  await runSync(w.admin, id, deps(over));
   return (await getBeRun(w.admin, id))!;
 };
 
@@ -313,6 +314,52 @@ describe('an add whose answer was lost', () => {
     expect(be.items).toHaveLength(1);
   });
 
+  it('is recorded before it is sent, so a crash cannot leave it looking unsent', async () => {
+    const { ids } = await lego(['sealed']);
+    const api = be.api();
+    let seen: Awaited<ReturnType<typeof listSyncRows>> = [];
+    const id = await startBeRun(w.admin, 'sync', clock);
+    await runSync(w.admin, id, {
+      ...deps(),
+      api: {
+        ...api,
+        addCopies: async (i) => {
+          seen = await listSyncRows(w.admin); // what a crash right now would leave behind
+          return api.addCopies(i);
+        },
+      },
+    });
+    expect(seen.find((r) => r.copyId === ids[0])).toMatchObject({
+      status: 'uncertain',
+      beItemId: null,
+    });
+    expect((await listSyncRows(w.admin)).find((r) => r.copyId === ids[0])).toMatchObject({
+      status: 'synced',
+    });
+  });
+
+  it('is forgotten again when BrickEconomy refused it outright', async () => {
+    await lego(['sealed']);
+    be.faults.add = ['forbidden'];
+    await sync();
+    expect(await listSyncRows(w.admin)).toEqual([]);
+  });
+
+  it('never takes over a copy that was already in the account', async () => {
+    await lego(['sealed'], '10001');
+    await sync(); // a first pull: the account holds our one copy
+    be.items.push({ itemId: 7001, setNumber: '10002-1', condition: 'new' }); // someone added this by hand
+    await lego(['sealed'], '10002');
+    clock = new Date(clock.getTime() + 2 * 3_600_000);
+    be.faults.add = ['dropped']; // our add never arrives
+    await sync();
+    clock = new Date(clock.getTime() + 2 * 3_600_000);
+    const third = await sync();
+    // The hand-made copy was there before the add, so it is not adopted; our copy is added again.
+    expect(third).toMatchObject({ adds: 1 });
+    expect(be.items.filter((i) => i.setNumber === '10002-1')).toHaveLength(2);
+  });
+
   it('is never taken for an unknown copy, even in Delete mode', async () => {
     await setUnknownCopies(w.admin, 'delete');
     await lego(['sealed']);
@@ -348,7 +395,7 @@ describe('copies BrickEconomy has that we did not add', () => {
     stray(null);
     await lego(['built']);
     clock = new Date(clock.getTime() + 2 * 3_600_000);
-    const run = await sync();
+    const run = await sync({ confirmedUnknownRemovals: 3 });
     expect(run).toMatchObject({ status: 'succeeded', adds: 1, unknownRemoved: 3 });
     expect(be.items.every((i) => i.setNumber !== '88888-1')).toBe(true);
     expect(be.calls.slice(-4)).toEqual(['add', 'remove_detail_less', 'remove', 'pull']);
@@ -369,7 +416,7 @@ describe('copies BrickEconomy has that we did not add', () => {
     // later run, from a pull that was current when the run began.
     expect(be.items.some((i) => i.itemId === 7001)).toBe(true);
     clock = new Date(clock.getTime() + 2 * 3_600_000);
-    await sync();
+    await sync({ confirmedUnknownRemovals: 1 });
     expect(be.items.some((i) => i.itemId === 7001)).toBe(false);
   });
 
@@ -383,9 +430,33 @@ describe('copies BrickEconomy has that we did not add', () => {
     stray(9002, '77777-1');
     be.knownSets.clear();
     clock = new Date(clock.getTime() + 2 * 3_600_000);
-    const run = await sync();
+    const run = await sync({ confirmedUnknownRemovals: 2 });
     expect(run.unknownRemoved).toBe(0);
     expect(be.items.filter((i) => i.setNumber === '77777-1')).toHaveLength(2);
+  });
+
+  it('are not removed when the pull finds more than the admin confirmed', async () => {
+    await setUnknownCopies(w.admin, 'delete');
+    await lego(['sealed']);
+    await sync();
+    stray(7001);
+    stray(7002); // appeared after the admin looked at the list
+    clock = new Date(clock.getTime() + 2 * 3_600_000);
+    const run = await sync({ confirmedUnknownRemovals: 1 });
+    expect(run).toMatchObject({ status: 'succeeded', unknownRemoved: 0 });
+    expect(run.error).toMatch(/more than the 1 you agreed/);
+    expect(be.items.filter((i) => i.setNumber === '88888-1' || i.itemId! >= 7001)).toHaveLength(2);
+  });
+
+  it('are not removed by a plain sync that confirmed nothing', async () => {
+    await setUnknownCopies(w.admin, 'delete');
+    await lego(['sealed']);
+    await sync();
+    stray(7001);
+    clock = new Date(clock.getTime() + 2 * 3_600_000);
+    const run = await sync();
+    expect(run.unknownRemoved).toBe(0);
+    expect(be.items.some((i) => i.itemId === 7001)).toBe(true);
   });
 });
 

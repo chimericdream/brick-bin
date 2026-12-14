@@ -39,6 +39,8 @@ export interface RefreshInput {
   requested?: number;
   /** A set fetched more recently than this is left alone. */
   minAgeMs?: number;
+  /** The candidates were picked by name (a set's own "Refresh now"), so a pulled value does not skip them. */
+  chosen?: boolean;
   now: Date;
 }
 
@@ -64,7 +66,7 @@ export function planRefresh(input: RefreshInput): RefreshPlan {
   for (const c of input.candidates) {
     const sinceFetch = c.fetchedAt ? now.getTime() - c.fetchedAt.getTime() : Infinity;
     const sinceTry = c.lastAttemptAt ? now.getTime() - c.lastAttemptAt.getTime() : Infinity;
-    if (c.valuedByPull) skipped.push({ setId: c.setId, reason: 'pulled' });
+    if (c.valuedByPull && !input.chosen) skipped.push({ setId: c.setId, reason: 'pulled' });
     else if (sinceFetch < minAge) skipped.push({ setId: c.setId, reason: 'fresh' });
     else if (c.status === 'not_found' && sinceTry < NOT_FOUND_COOLDOWN_MS)
       skipped.push({ setId: c.setId, reason: 'not_found' });

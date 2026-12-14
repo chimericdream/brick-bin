@@ -188,6 +188,22 @@ export async function recordAdded(
   });
 }
 
+/** An add was refused outright, so nothing was created: forget the record made before sending it. */
+export async function forgetAddAttempt(ctx: DataContext, copyIds: string[]): Promise<void> {
+  assertAdmin(ctx);
+  if (copyIds.length === 0) return;
+  await ctx.db
+    .delete(beCopySync)
+    .where(
+      and(
+        scoped(ctx),
+        inArray(beCopySync.copyId, copyIds),
+        isNull(beCopySync.beItemId),
+        eq(beCopySync.status, 'uncertain'),
+      ),
+    );
+}
+
 /** An add did not work. `uncertain` means it may have: the next pull settles it. */
 export async function recordAddFailed(
   ctx: DataContext,
