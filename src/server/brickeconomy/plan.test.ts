@@ -223,6 +223,15 @@ describe('planSync: copies BrickEconomy has that we did not add', () => {
     expect(p.unknown.every((u) => u.action === 'removed')).toBe(true);
   });
 
+  it('removes only what was confirmed: more copies than that and it removes none', () => {
+    const base = { unknown, unknownMode: 'delete' as const, pullConfirmsOurs: true };
+    expect(plan({ ...base, confirmedUnknownRemovals: 3 }).changes).toHaveLength(2);
+    const over = plan({ ...base, confirmedUnknownRemovals: 2 });
+    expect(over.changes).toEqual([]);
+    expect(over.unknown.every((u) => u.action === 'held')).toBe(true);
+    expect(plan({ ...base, confirmedUnknownRemovals: 0 }).changes).toEqual([]);
+  });
+
   it('removes nothing unless the latest pull contained a copy of ours (a wrong or emptied account)', () => {
     const p = plan({ unknown, unknownMode: 'delete', pullConfirmsOurs: false });
     expect(p.changes).toEqual([]);
@@ -325,6 +334,22 @@ describe('settleUncertain', () => {
         pulled({ itemId: null, condition: 'used_complete' }),
       ],
     );
+    expect(s.adopted).toEqual([]);
+    expect(s.retry).toEqual(['a']);
+  });
+
+  it('never adopts a copy that was already in the account before the add', () => {
+    const s = settleUncertain(
+      [uncertain('a')],
+      [pulled({ itemId: 10 }), pulled({ itemId: 20 })],
+      new Set([10]),
+    );
+    expect(s.adopted).toEqual([{ copyId: 'a', beItemId: 20 }]);
+    expect(s.unknown.map((u) => u.itemId)).toEqual([10]);
+  });
+
+  it('retries when the only matching copy was there before', () => {
+    const s = settleUncertain([uncertain('a')], [pulled({ itemId: 10 })], new Set([10]));
     expect(s.adopted).toEqual([]);
     expect(s.retry).toEqual(['a']);
   });
