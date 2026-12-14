@@ -885,7 +885,8 @@ Listed so v1 does not block them. None of them needs schema now.
   The copied players model fits directly.
 - **Loans**: copy game-inventory's loans (copy-level, borrower text, due date).
 - **Ratings**: per (user, set), not audited, like game-inventory.
-- **Price guide**: BrickLink or BrickEconomy for estimated values, on demand per copy.
+- **Price guide**: BrickLink or BrickEconomy for estimated values. BrickEconomy is planned in
+  `docs/BRICKECONOMY_PLAN.md` (a one-way, admin-pressed sync, not an on-demand lookup per copy).
 - **Loose parts / bulk bins**: "can I rebuild this set from my bins?", using the imported
   inventories.
 - **Photos of your build** (more than one image per copy).

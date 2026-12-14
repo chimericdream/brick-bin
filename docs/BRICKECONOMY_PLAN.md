@@ -144,6 +144,8 @@ that created it.
 
 Identical adds are grouped: copies with the same set number and condition become one call with
 `quantity: N`, and the returned `item_ids` are assigned to those copies (they are interchangeable).
+A group larger than 100 is split into calls of at most 100 (the API limit), and every call counts
+in the budget.
 Restoring a trashed copy before the next sync cancels its pending removal; restoring one after
 BrickEconomy removed it makes a new pending add.
 
@@ -166,7 +168,14 @@ BrickEconomy removed it makes a new pending add.
    apart (the write limit is 60 a minute). Each response is saved in its own transaction, so a
    crash keeps the progress. Whatever does not fit in the budget stays pending and the next run
    continues; nothing is lost.
-5. **Closing pull**: only if this run added copies, so they get values.
+   **An add is recorded before it is sent**: the copies get an "uncertain" row first, which the
+   response then turns into a synced row with its `item_id`s. A crash between BrickEconomy accepting
+   an add and our saving the answer therefore leaves an uncertain row, which the next run settles
+   from the pull, instead of leaving nothing and adding the copy twice. A refusal that proves
+   nothing was created (quota, wrong key, no write access, rate limit) removes the row again.
+5. **Closing pull**: only if this run added or updated copies, so they get values. An update clears
+   the stored value of that copy at once, because it was for the old condition; until the pull
+   supplies one, the copy falls back to row 3 or 5 of the value rule in section 6.
 6. **Errors**:
    - `QuotaExceededError`: stop, keep the rest pending.
    - `TooManyRequestsError`: wait `Retry-After` once, then stop.
@@ -179,8 +188,10 @@ BrickEconomy removed it makes a new pending add.
      blindly, because a repeated `add` would create duplicates. Stop the run and mark the row
      "uncertain". The next run starts with the pull, and for an uncertain add it adopts exactly as
      many unknown `item_id`s of that set and condition as we expected, or leaves the row pending if
-     none appeared. Adoption happens **before** any unknown-copy removal, so a Delete setting can
-     never remove a copy we just made.
+     none appeared. Only an `item_id` that was **not** in the previous pull is adopted, so a copy
+     that was already in the account (one Brick Bin never created) is never taken over, even if its
+     set and condition match. Adoption happens **before** any unknown-copy removal, so a Delete
+     setting can never remove a copy we just made.
 7. `GET /usage` again; the run row records `quota_before` and `quota_after`.
 
 ### 3.5 Scale
@@ -218,6 +229,10 @@ dates and notes that Brick Bin never saw) and cannot be undone from here:
    stops a wrong or emptied account (a different key, a reset collection) from being wiped. A sync
    with nothing pushed yet therefore deletes nothing; deletions start once a push has been
    confirmed by a pull.
+   3a. **Only what you confirmed is deleted.** The Sync confirm step sends the number of copies it
+   named. A run reads the collection again before it deletes, so it can find copies that appeared
+   since you looked. If it would remove more copies than you confirmed, it removes none of them,
+   lists what it found, and the next Sync asks again with the new count.
 4. **Our own copies are never touched**: removal by `item_id` for known ids only, and removal by
    `quantity` only reaches copies without details, which we never create.
 5. **Uncertain adds are settled first** (3.4), so a half-worked write is adopted, not deleted.
@@ -268,7 +283,9 @@ clock-injected, unit-tested (`src/server/values/rules.ts`, in the style of
 
 1. **Budget** = `min(requested, usage.remaining - RESERVE)`.
 2. **Candidates**: sets with a live LEGO copy that is **not synced** (synced sets are valued by the
-   pull), plus any set whose pulled value is missing.
+   pull), plus any set whose pulled value is missing. A set someone picks with its own "Refresh
+   now" is always a candidate, even if the pull values it; the skip rules below and the quota
+   still apply.
 3. **Skip** when fetched under 24 h ago (7 days for "Refresh stale"), when `not_found` and tried
    under 30 days ago, or when it errored under an hour ago.
 4. **Order**: never fetched first, then oldest `fetched_at`, then name.
