@@ -99,6 +99,12 @@ export function SyncPanel({
   const removes = sum('remove');
   const unknownRemoves = sum('remove_unknown');
   const dangerous = deleteUnknown && unknownRemoves > 0;
+  // What the admin agrees to by pressing the button. The server removes none of them if its own
+  // reading of the collection finds more than this.
+  const unknownTotal = changes.reduce(
+    (n, c) => n + (c.kind === 'remove_unknown' ? c.copies : 0),
+    0,
+  );
   const canSync = ok !== null && !writesOff && estimate.calls > 0;
   const total = changes.length;
 
@@ -267,6 +273,10 @@ export function SyncPanel({
                   Your setting is “Delete them”. These {unknownRemoves} are in your BrickEconomy
                   collection but not in Brick Bin, and they will be deleted there. This can’t be
                   undone from here.
+                  {unknownTotal > unknownRemoves &&
+                    ` Today’s calls reach ${unknownRemoves} of ${unknownTotal}; the rest wait for a later sync.`}{' '}
+                  If Brick Bin finds more than {unknownTotal} when it reads your collection, it
+                  deletes none and asks again.
                 </Note>
               )}
               <p className={classes.p}>
@@ -292,7 +302,11 @@ export function SyncPanel({
             <Button
               variant={dangerous ? 'danger' : undefined}
               loading={busy}
-              onClick={() => start('/api/brickeconomy/sync')}
+              onClick={() =>
+                start('/api/brickeconomy/sync', {
+                  confirmedUnknownRemovals: dangerous ? unknownTotal : 0,
+                })
+              }
             >
               {dangerous ? `Sync and delete ${unknownRemoves}` : 'Sync now'}
             </Button>
