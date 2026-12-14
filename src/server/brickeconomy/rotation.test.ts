@@ -86,6 +86,18 @@ describe('planRefresh', () => {
     expect(r.skipped).toEqual([{ setId: 'id-Pulled', reason: 'pulled' }]);
   });
 
+  it('does not skip a pulled set when it was picked by name, but still honors the other rules', () => {
+    const r = run([set('Pulled', { valuedByPull: true })], { chosen: true });
+    expect(names(r)).toEqual(['Pulled']);
+    const fresh = run(
+      [set('Pulled', { valuedByPull: true, fetchedAt: daysAgo(0), status: 'ok' })],
+      {
+        chosen: true,
+      },
+    );
+    expect(fresh.skipped).toEqual([{ setId: 'id-Pulled', reason: 'fresh' }]);
+  });
+
   it('covers a 300-set collection in four daily runs, and a skipped day only delays the cycle', () => {
     let all = Array.from({ length: 300 }, (_, i) => set(`S${String(i).padStart(3, '0')}`));
     let day = 0;
