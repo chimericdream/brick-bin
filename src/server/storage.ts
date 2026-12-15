@@ -4,6 +4,8 @@ import { createHash } from 'node:crypto';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
+import { removeWhiteBackground } from './image/white-background';
+
 const MAX_BYTES = 8 * 1024 * 1024;
 const TYPES: Record<string, string> = {
   'image/jpeg': 'jpg',
@@ -15,12 +17,21 @@ const MIME_BY_EXT = Object.fromEntries(Object.entries(TYPES).map(([m, e]) => [e,
 export const dataDir = () =>
   path.resolve(/* turbopackIgnore: true */ process.env.DATA_DIR ?? './data');
 
-/** Stores an uploaded image under DATA_DIR/covers and returns its relative path. */
+/**
+ * Stores a cover image under DATA_DIR/covers and returns its relative path. Every cover goes through
+ * here (uploads, catalog downloads, resync), so this is where a white backdrop is made transparent.
+ * Images without one, and images that cannot be processed, are stored exactly as received.
+ */
 export async function saveCover(householdId: string, setId: string, file: File): Promise<string> {
-  const ext = TYPES[file.type];
+  let ext = TYPES[file.type];
   if (!ext) throw new Error('Cover must be a JPEG, PNG, or WebP image');
   if (file.size > MAX_BYTES) throw new Error('Cover must be 8 MB or smaller');
-  const bytes = Buffer.from(await file.arrayBuffer());
+  let bytes: Buffer = Buffer.from(await file.arrayBuffer());
+  const cutout = await removeWhiteBackground(bytes);
+  if (cutout) {
+    bytes = cutout.bytes;
+    ext = cutout.ext;
+  }
   const hash = createHash('sha256').update(bytes).digest('hex').slice(0, 16);
   const rel = path.posix.join('covers', householdId, `${setId}-${hash}.${ext}`);
   const abs = path.join(/* turbopackIgnore: true */ dataDir(), rel);
