@@ -118,21 +118,17 @@ export async function removeWhiteBackground(input: Uint8Array): Promise<Processe
       out[p + 3] = 0;
       continue;
     }
+    // Pixels that were already see-through keep the alpha they came with.
+    if (data[p + 3]! < ALPHA_OPAQUE_MIN) continue;
+    // Four-way adjacency, like the fill: a diagonal touch does not connect a pixel to the backdrop,
+    // so white enclosed by a one-pixel diagonal wall must not be feathered through it.
     const x = i % width;
-    const y = (i - x) / width;
-    let nearBackdrop = false;
-    for (let dy = -1; dy <= 1 && !nearBackdrop; dy++) {
-      for (let dx = -1; dx <= 1; dx++) {
-        const nx = x + dx;
-        const ny = y + dy;
-        if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
-        if (removed[ny * width + nx]) {
-          nearBackdrop = true;
-          break;
-        }
-      }
-    }
-    if (!nearBackdrop) continue;
+    const touchesBackdrop =
+      (x > 0 && removed[i - 1] === 1) ||
+      (x < width - 1 && removed[i + 1] === 1) ||
+      (i >= width && removed[i - width] === 1) ||
+      (i < total - width && removed[i + width] === 1);
+    if (!touchesBackdrop) continue;
     const r = data[p]!;
     const g = data[p + 1]!;
     const b = data[p + 2]!;

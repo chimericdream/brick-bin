@@ -97,6 +97,37 @@ describe('removeWhiteBackground', () => {
     expect(rim).toBeLessThanOrEqual(255);
   });
 
+  it('keeps white enclosed by a one-pixel diagonal wall fully opaque', async () => {
+    // A diamond outline: 4-connected fill cannot cross it, and neither may the feathering.
+    const wall: { x: number; y: number; w: number; h: number; c: Rgb }[] = [];
+    for (let y = 0; y < 100; y++)
+      for (let x = 0; x < 100; x++)
+        if (Math.abs(x - 50) + Math.abs(y - 50) === 20) wall.push({ x, y, w: 1, h: 1, c: RED });
+    const result = await removeWhiteBackground(await canvas(100, WHITE, wall).png().toBuffer());
+    // (60,59) is inside the diamond and touches the outside only diagonally.
+    expect(
+      await alphaAt(result!.bytes, [
+        [2, 2],
+        [60, 59],
+        [50, 50],
+      ]),
+    ).toEqual([0, 255, 255]);
+  });
+
+  it('does not change the alpha of pixels that were already see-through', async () => {
+    const size = 100;
+    const rgba = Buffer.alloc(size * size * 4, 255);
+    for (let y = 20; y < 80; y++)
+      for (let x = 20; x < 80; x++) rgba.set([200, 30, 30, 255], (y * size + x) * 4);
+    // A fully transparent near-white pixel right next to the backdrop and the model.
+    rgba.set([250, 250, 250, 0], (50 * size + 19) * 4);
+    const png = await sharp(rgba, { raw: { width: size, height: size, channels: 4 } })
+      .png()
+      .toBuffer();
+    const result = await removeWhiteBackground(png);
+    expect(await alphaAt(result!.bytes, [[19, 50]])).toEqual([0]);
+  });
+
   it('leaves images without a white border alone', async () => {
     const blue = await canvas(100, [20, 60, 160], [model]).png().toBuffer();
     expect(await removeWhiteBackground(blue)).toBeNull();
