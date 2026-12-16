@@ -53,6 +53,7 @@ export function BreakdownTable({ title, rows }: { title: string; rows: Breakdown
     data: rows,
     initialState,
     enableSortingRemoval: false,
+    enableMultiSort: false,
   });
   const headingId = `h-${title.replaceAll(' ', '-').toLowerCase()}`;
   const { pageIndex, pageSize } = table.state.pagination;
