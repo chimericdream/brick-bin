@@ -828,6 +828,22 @@ export const beRuns = pgTable(
 export const beUnknownCopies = pgEnum('be_unknown_copies', ['leave', 'delete']);
 
 /** One row per household, made on first save; no row means the defaults. */
+/** How the household's library is sorted. One row per household, made on first save. */
+export const librarySettings = pgTable('library_settings', {
+  householdId: uuid('household_id')
+    .primaryKey()
+    .references(() => households.id, { onDelete: 'cascade' }),
+  /** Sort "The Milky Way Galaxy" under M: skip a leading word from `leadingArticles`. */
+  ignoreLeadingArticles: boolean('ignore_leading_articles').notNull().default(false),
+  /** The words skipped, lowercase. Kept when the switch is off, so turning it on again is one click. */
+  leadingArticles: text('leading_articles')
+    .array()
+    .notNull()
+    .default(sql`ARRAY['a', 'an', 'the']::text[]`),
+  ...authorship(),
+  ...stamps(),
+});
+
 export const beSettings = pgTable('be_settings', {
   householdId: uuid('household_id')
     .primaryKey()

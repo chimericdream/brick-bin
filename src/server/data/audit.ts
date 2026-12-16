@@ -17,7 +17,8 @@ export type AuditEntity =
   | 'user'
   | 'catalog_run'
   | 'be_run'
-  | 'be_settings';
+  | 'be_settings'
+  | 'library_settings';
 
 export type AuditAction = 'create' | 'update' | 'delete';
 

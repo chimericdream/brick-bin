@@ -6,6 +6,7 @@ import {
   IconDatabase,
   IconHistory,
   IconMapPin,
+  IconSortAscendingLetters,
   IconTags,
   IconTrash,
   IconUsers,
@@ -25,6 +26,13 @@ const AREAS: { href: string; label: string; line: string; icon: Icon; admin?: bo
     label: 'Brands and themes',
     line: 'The names sets are filed under',
     icon: IconTags,
+  },
+  {
+    href: '/settings/library',
+    label: 'Library',
+    line: 'How sets are sorted',
+    icon: IconSortAscendingLetters,
+    admin: true,
   },
   {
     href: '/settings/people',

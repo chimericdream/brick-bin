@@ -20,6 +20,7 @@ import {
   type CompletenessFilter,
   type LibraryFilters,
 } from './library-filters';
+import { activeArticles, getLibrarySettings, nameSortKey } from './library-settings';
 import { openMissingByCopy } from './missing';
 import { listLocations } from './places';
 import { listThemes } from './themes';
@@ -232,8 +233,9 @@ export interface LibraryPage {
   facets: Facets;
 }
 
-const orderBy = (f: LibraryFilters, ctx: DataContext) => {
-  const tie = [asc(sql`lower(${sets.name})`), asc(sets.id)];
+/** `articles` are the leading words a name sort skips (none when the household has that off). */
+const orderBy = (f: LibraryFilters, ctx: DataContext, articles: string[]) => {
+  const tie = [asc(nameSortKey(sets.name, articles)), asc(sql`lower(${sets.name})`), asc(sets.id)];
   switch (f.sort) {
     case 'number':
       // Natural order: 75192 sorts after 7140. Non-numeric numbers (C61042W) follow, by text.
@@ -265,7 +267,11 @@ const orderBy = (f: LibraryFilters, ctx: DataContext) => {
 };
 
 export async function listLibrary(ctx: DataContext, f: LibraryFilters): Promise<LibraryPage> {
-  const [allThemes, allLocations] = await Promise.all([listThemes(ctx), listLocations(ctx)]);
+  const [allThemes, allLocations, settings] = await Promise.all([
+    listThemes(ctx),
+    listLocations(ctx),
+    getLibrarySettings(ctx),
+  ]);
   const r: Resolved = {
     f,
     themeIds: withDescendants(f.themes, allThemes),
@@ -300,7 +306,7 @@ export async function listLibrary(ctx: DataContext, f: LibraryFilters): Promise<
     .innerJoin(brands, eq(brands.id, sets.brandId))
     .leftJoin(themes, eq(themes.id, sets.themeId))
     .where(where)
-    .orderBy(...orderBy(f, ctx))
+    .orderBy(...orderBy(f, ctx, activeArticles(settings)))
     .limit(PAGE_SIZE)
     .offset((page - 1) * PAGE_SIZE);
 
