@@ -4,14 +4,16 @@ import { notFound } from 'next/navigation';
 import { PageHead } from '@/components/layout/PageHead';
 import { BUILD_STATE_INFO, StateTag, Tag } from '@/components/sets/Badges';
 import { EmptyState } from '@/components/ui/EmptyState';
+import { Money } from '@/components/ui/Money';
 import { TableScroll } from '@/components/ui/TableScroll';
 import ui from '@/components/ui/ui.module.css';
 import { formatMoney } from '@/lib/money';
 import { requireContext } from '@/server/auth/current';
-import { getCollection, type Breakdown, type CollectionSummary } from '@/server/data/collection';
+import { getCollection, type CollectionSummary } from '@/server/data/collection';
 import { BUILD_STATES } from '@/server/data/completeness';
 import { USED_FALLBACK_RATIO } from '@/lib/value';
 
+import { BreakdownTable } from './BreakdownTable';
 import classes from './Collection.module.css';
 
 export const dynamic = 'force-dynamic';
@@ -20,55 +22,6 @@ const when = (iso: string | null) =>
   iso
     ? new Date(`${iso}T12:00:00`).toLocaleDateString('en-US', { month: 'short', year: 'numeric' })
     : null;
-
-/** Money with two decimals; a real zero is printed, in the muted tone. */
-function Money({ cents }: { cents: number | null }) {
-  if (cents === null) return <span className={ui.muted}>—</span>;
-  return <span className={cents === 0 ? ui.muted : undefined}>{formatMoney(cents)}</span>;
-}
-
-function Table({ title, rows }: { title: string; rows: Breakdown[] }) {
-  const headingId = `h-${title.replaceAll(' ', '-').toLowerCase()}`;
-  return (
-    <section aria-labelledby={headingId} className={`${ui.panel} ${ui.pad}`}>
-      <div className={ui.panelHead}>
-        <h2 id={headingId}>{title}</h2>
-      </div>
-      <TableScroll label={title}>
-        <table className={ui.table}>
-          <thead>
-            <tr>
-              <th scope="col">Name</th>
-              <th scope="col" className={ui.r}>
-                Copies
-              </th>
-              <th scope="col" className={ui.r}>
-                Paid
-              </th>
-              <th scope="col" className={ui.r}>
-                Value
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((r) => (
-              <tr key={r.name}>
-                <th scope="row">{r.name}</th>
-                <td className={ui.r}>{r.copies}</td>
-                <td className={ui.r}>
-                  <Money cents={r.paidCents} />
-                </td>
-                <td className={ui.r}>
-                  <Money cents={r.estimatedCents} />
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </TableScroll>
-    </section>
-  );
-}
 
 /** Where the estimated total comes from: "18 yours, 15 at 75% of retail". */
 function valueSummary(c: CollectionSummary): string {
@@ -216,8 +169,8 @@ export default async function CollectionPage() {
           </div>
 
           <div className={`${ui.grid2} ${ui.even}`}>
-            <Table title="By brand" rows={c.byBrand} />
-            <Table title="By theme" rows={c.byTheme} />
+            <BreakdownTable title="By brand" rows={c.byBrand} />
+            <BreakdownTable title="By theme" rows={c.byTheme} />
           </div>
 
           <section aria-labelledby="h-stale" className={`${ui.panel} ${ui.pad}`}>
