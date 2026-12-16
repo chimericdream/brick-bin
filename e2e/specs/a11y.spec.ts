@@ -48,6 +48,7 @@ for (const scheme of ['light', 'dark'] as const) {
         '/wishlist',
         '/settings/places',
         '/settings/brands',
+        '/settings/library',
         '/settings/people',
         '/settings/catalog',
         '/settings/brickeconomy',

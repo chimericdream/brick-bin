@@ -13,6 +13,7 @@ import {
 } from './audit';
 import type { DataContext } from './context';
 import { isUuid } from './ids';
+import { activeArticles, getLibrarySettings, nameSortKey } from './library-settings';
 import { replaceSetTags, tagNamesForSets } from './tags';
 import { assertCanWrite, redactSet, setVisibilityCondition } from './visibility';
 
@@ -282,11 +283,19 @@ export async function trashSet(ctx: DataContext, id: string): Promise<TrashSetRe
 }
 
 export async function listBrandSets(ctx: DataContext, brandId: string) {
-  return ctx.db
-    .select({ id: sets.id, name: sets.name, setNumber: sets.setNumber })
-    .from(sets)
-    .where(and(setVisibilityCondition(ctx), eq(sets.brandId, brandId)))
-    .orderBy(asc(sets.name));
+  const articles = activeArticles(await getLibrarySettings(ctx));
+  return (
+    ctx.db
+      .select({ id: sets.id, name: sets.name, setNumber: sets.setNumber })
+      .from(sets)
+      .where(and(setVisibilityCondition(ctx), eq(sets.brandId, brandId)))
+      // With the setting off, the order is exactly what it was before it existed.
+      .orderBy(
+        ...(articles.length ? [asc(nameSortKey(sets.name, articles))] : []),
+        asc(sets.name),
+        asc(sets.id),
+      )
+  );
 }
 
 export interface SetSummary {

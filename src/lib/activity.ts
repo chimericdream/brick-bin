@@ -14,6 +14,7 @@ const ENTITY: Record<string, string> = {
   catalog_run: 'catalog import',
   be_run: 'BrickEconomy sync',
   be_settings: 'BrickEconomy settings',
+  library_settings: 'library settings',
 };
 
 const FIELD: Record<string, string> = {
@@ -45,6 +46,8 @@ const FIELD: Record<string, string> = {
   valuedOn: 'valuation date',
   parentId: 'parent',
   websiteUrl: 'website',
+  ignoreLeadingArticles: 'ignore leading articles',
+  leadingArticles: 'words to ignore',
 };
 
 const BUILD_LABEL: Record<string, string> = {

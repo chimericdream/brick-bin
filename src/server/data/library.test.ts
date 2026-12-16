@@ -1,12 +1,17 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { effectiveCopyValue } from '../../lib/value';
+import { historyFor } from './audit';
 import { createBrand } from './brands';
 import { addCopies } from './copies';
 import { listLibrary } from './library';
+import { getLibrarySettings, updateLibrarySettings } from './library-settings';
 import { PAGE_SIZE, parseLibraryFilters, type LibraryFilters } from './library-filters';
+import { asc } from 'drizzle-orm';
+
+import { librarySettings, sets } from '../db/schema';
 import { createLocation } from './places';
-import { createSet, type SetInput } from './sets';
+import { createSet, listBrandSets, type SetInput } from './sets';
 import { createTheme } from './themes';
 import { createWorld, type TestWorld } from './test-helpers';
 
@@ -311,5 +316,179 @@ describe('instructions filter', () => {
     expect((await listLibrary(w.admin, f({ hasInstructions: true }))).facets.instructions).toBe(1);
     expect(parseLibraryFilters({ ins: '1' }).hasInstructions).toBe(true);
     expect(parseLibraryFilters({ ins: 'yes' }).hasInstructions).toBe(false);
+  });
+});
+
+describe('library name sort and leading articles', () => {
+  const NAMES = [
+    'The Amazing Spider-Man',
+    'Zoo',
+    'A Visit to the Zoo',
+    'The Milky Way Galaxy',
+    'Moon Base',
+    'Theatre',
+  ];
+  const seed = async () => {
+    for (const name of NAMES) await mk({ name });
+  };
+
+  it('sorts names exactly as typed until the setting is on', async () => {
+    await seed();
+    expect(await names({ sort: 'name' })).toEqual([
+      'A Visit to the Zoo',
+      'Moon Base',
+      'The Amazing Spider-Man',
+      'The Milky Way Galaxy',
+      'Theatre',
+      'Zoo',
+    ]);
+  });
+
+  it('files names under the word after a leading article when it is on', async () => {
+    await seed();
+    await updateLibrarySettings(w.admin, {
+      ignoreLeadingArticles: true,
+      leadingArticles: 'a, an, the',
+    });
+    expect(await names({ sort: 'name' })).toEqual([
+      'The Amazing Spider-Man',
+      'The Milky Way Galaxy',
+      'Moon Base',
+      'Theatre',
+      'A Visit to the Zoo',
+      'Zoo',
+    ]);
+  });
+
+  it('uses the word list, keeps it when the switch goes off, and is per household', async () => {
+    await mk({ name: 'La Maison' });
+    await mk({ name: 'Apple' });
+    await updateLibrarySettings(w.admin, {
+      ignoreLeadingArticles: true,
+      leadingArticles: 'le, la',
+    });
+    expect(await names({ sort: 'name' })).toEqual(['Apple', 'La Maison']);
+    await updateLibrarySettings(w.admin, { ignoreLeadingArticles: false, leadingArticles: '' });
+    expect(await getLibrarySettings(w.admin)).toEqual({
+      ignoreLeadingArticles: false,
+      leadingArticles: ['le', 'la'],
+    });
+    expect(await names({ sort: 'name' })).toEqual(['Apple', 'La Maison']);
+    expect(await getLibrarySettings(w.other)).toEqual({
+      ignoreLeadingArticles: false,
+      leadingArticles: ['a', 'an', 'the'],
+    });
+  });
+
+  it('breaks ties inside another sort by the same key', async () => {
+    await mk({ name: 'The Beta', year: 2020 });
+    await mk({ name: 'Alpha', year: 2020 });
+    await updateLibrarySettings(w.admin, { ignoreLeadingArticles: true, leadingArticles: 'the' });
+    expect(await names({ sort: 'year' })).toEqual(['Alpha', 'The Beta']);
+  });
+
+  it('lists a brand’s sets by the same key', async () => {
+    await mk({ name: 'The Beta' });
+    await mk({ name: 'Alpha' });
+    await updateLibrarySettings(w.admin, { ignoreLeadingArticles: true, leadingArticles: 'the' });
+    expect((await listBrandSets(w.admin, w.legoId)).map((s) => s.name)).toEqual([
+      'Alpha',
+      'The Beta',
+    ]);
+  });
+
+  it('lets only an admin change it, and records who did', async () => {
+    await expect(
+      updateLibrarySettings(w.member, { ignoreLeadingArticles: true, leadingArticles: 'the' }),
+    ).rejects.toThrow();
+    await expect(
+      updateLibrarySettings(w.admin, { ignoreLeadingArticles: true, leadingArticles: '' }),
+    ).rejects.toThrow(/at least one word/);
+    await expect(
+      updateLibrarySettings(w.admin, { ignoreLeadingArticles: true, leadingArticles: 'the, (a)' }),
+    ).rejects.toThrow(/not a word/);
+    await updateLibrarySettings(w.admin, { ignoreLeadingArticles: true, leadingArticles: 'the' });
+    const [entry] = await historyFor(w.admin, 'library_settings', w.admin.householdId);
+    expect(entry?.changes.ignoreLeadingArticles).toEqual([false, true]);
+    expect(entry?.changes.leadingArticles).toEqual(['a, an, the', 'the']);
+  });
+
+  it('agrees with the JavaScript rule on a no-break space', async () => {
+    const nb = String.fromCharCode(0xa0);
+    await mk({ name: `The${nb}Apple` });
+    await mk({ name: 'Banana' });
+    await updateLibrarySettings(w.admin, { ignoreLeadingArticles: true, leadingArticles: 'the' });
+    expect(await names({ sort: 'name' })).toEqual([`The${nb}Apple`, 'Banana']);
+  });
+
+  it('writes and audits nothing when a save changes nothing', async () => {
+    await updateLibrarySettings(w.admin, {
+      ignoreLeadingArticles: false,
+      leadingArticles: 'a, an, the',
+    });
+    expect(await historyFor(w.admin, 'library_settings', w.admin.householdId)).toEqual([]);
+    expect(await w.db.select().from(librarySettings)).toEqual([]);
+    await updateLibrarySettings(w.admin, {
+      ignoreLeadingArticles: true,
+      leadingArticles: 'a, an, the',
+    });
+    await updateLibrarySettings(w.admin, {
+      ignoreLeadingArticles: true,
+      leadingArticles: 'The, A, an',
+    });
+    expect(await historyFor(w.admin, 'library_settings', w.admin.householdId)).toHaveLength(1);
+  });
+
+  it('checks the raw fields before it uses them', async () => {
+    for (const bad of [
+      null,
+      {},
+      { ignoreLeadingArticles: 'yes' },
+      { ignoreLeadingArticles: true, leadingArticles: 5 },
+      { ignoreLeadingArticles: false, leadingArticles: new Blob(['the']) },
+      { ignoreLeadingArticles: true, leadingArticles: 'a'.repeat(501) },
+    ]) {
+      await expect(updateLibrarySettings(w.admin, bad)).rejects.toThrow();
+    }
+    expect(await w.db.select().from(librarySettings)).toEqual([]);
+  });
+
+  it('keeps the saved words when a switch-off save leaves the words out', async () => {
+    await updateLibrarySettings(w.admin, {
+      ignoreLeadingArticles: true,
+      leadingArticles: 'le, la',
+    });
+    await updateLibrarySettings(w.admin, { ignoreLeadingArticles: false });
+    expect(await getLibrarySettings(w.admin)).toEqual({
+      ignoreLeadingArticles: false,
+      leadingArticles: ['le', 'la'],
+    });
+    await expect(updateLibrarySettings(w.admin, { ignoreLeadingArticles: true })).rejects.toThrow(
+      /at least one word/,
+    );
+  });
+
+  it('keeps words saved by an overlapping save when the other one leaves them out', async () => {
+    await updateLibrarySettings(w.admin, { ignoreLeadingArticles: true, leadingArticles: 'the' });
+    await Promise.all([
+      updateLibrarySettings(w.admin, { ignoreLeadingArticles: true, leadingArticles: 'le' }),
+      updateLibrarySettings(w.admin, { ignoreLeadingArticles: false }),
+    ]);
+    const saved = await getLibrarySettings(w.admin);
+    expect(saved.leadingArticles).toEqual(['le']);
+    // Whatever order they ran in, each change that took effect has its own entry.
+    const entries = await historyFor(w.admin, 'library_settings', w.admin.householdId);
+    expect(entries.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('sorts a brand’s sets by name as typed while the setting is off', async () => {
+    await mk({ name: 'alpha' });
+    await mk({ name: 'Zeta' });
+    const order = (await listBrandSets(w.admin, w.legoId)).map((x) => x.name);
+    const plain = await w.db
+      .select({ name: sets.name })
+      .from(sets)
+      .orderBy(asc(sets.name), asc(sets.id));
+    expect(order).toEqual(plain.map((x) => x.name));
   });
 });

@@ -138,6 +138,7 @@ test.describe('kid profile leak audit', () => {
       '/settings/people',
       '/settings/places',
       '/settings/brands',
+      '/settings/library',
       '/settings/catalog',
     ];
     for (const url of gone) {

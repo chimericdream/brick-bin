@@ -6,6 +6,7 @@ import { createUser } from '@/server/auth/accounts';
 import { requireContext } from '@/server/auth/current';
 import { setUnknownCopies } from '@/server/data/be-sync';
 import { createBrand, deleteBrand, updateBrand } from '@/server/data/brands';
+import { updateLibrarySettings } from '@/server/data/library-settings';
 import { assertAdmin } from '@/server/data/visibility';
 import { createLocation, deleteLocation, updateLocation } from '@/server/data/places';
 import { createTheme, deleteTheme, mergeThemes, renameTheme } from '@/server/data/themes';
@@ -149,6 +150,23 @@ export async function createUserAction(_p: FormState, fd: FormData) {
       { name: str(fd, 'name'), email: str(fd, 'email'), password: str(fd, 'password'), role },
       ctx.viewer.userId,
     );
+  });
+}
+
+// Library ------------------------------------------------------------------
+
+/** How names sort in the library. Admins only, audited. */
+export async function updateLibrarySettingsAction(_p: FormState, fd: FormData) {
+  return run('/settings/library', async (ctx) => {
+    // Raw fields: the browser leaves out an unchecked box and a disabled field, and the data layer
+    // validates what is there.
+    await updateLibrarySettings(ctx, {
+      ignoreLeadingArticles: fd.get('ignoreLeadingArticles') !== null,
+      leadingArticles: fd.get('leadingArticles') ?? undefined,
+    });
+    // The order of every list of sets can change.
+    revalidatePath('/sets');
+    revalidatePath('/settings/brands');
   });
 }
 
