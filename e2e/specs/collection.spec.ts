@@ -49,6 +49,38 @@ test.describe('collection and value', () => {
     ).toBeVisible();
   });
 
+  test('VAL-07 sorts and pages the brand and theme tables', async ({ page, db }) => {
+    for (let i = 1; i <= 12; i++) {
+      await db.seedSet({
+        name: `Set ${i}`,
+        brand: `Brand ${String(i).padStart(2, '0')}`,
+        copies: [{ estimatedValueCents: i * 1_000 }],
+      });
+    }
+    await page.goto('/collection');
+    const brands = page.getByRole('region', { name: 'By brand' });
+    const names = brands.locator('tbody th');
+    // Biggest value first, ten to a page.
+    await expect(names).toHaveCount(10);
+    await expect(names.first()).toHaveText('Brand 12');
+    await expect(brands.getByText('1–10 of 12')).toBeVisible();
+    await brands.getByRole('button', { name: 'Next' }).click();
+    await expect(names).toHaveText(['Brand 02', 'Brand 01']);
+    await expect(brands.getByText('11–12 of 12')).toBeVisible();
+    await expect(brands.getByRole('button', { name: 'Next' })).toBeDisabled();
+    // Sorting by name goes A to Z, then Z to A.
+    await brands.getByRole('button', { name: 'Name' }).click();
+    await expect(brands.getByRole('columnheader', { name: 'Name' })).toHaveAttribute(
+      'aria-sort',
+      'ascending',
+    );
+    await expect(names.first()).toHaveText('Brand 01');
+    await brands.getByRole('button', { name: 'Name' }).click();
+    await expect(names.first()).toHaveText('Brand 12');
+    // The theme table holds one row, so it has no pager.
+    await expect(page.getByRole('navigation', { name: 'By theme pages' })).toHaveCount(0);
+  });
+
   test('VAL-02 lists copies whose value has not been set in over a year', async ({ page, db }) => {
     const id = await db.seedSet({
       name: 'Old value',

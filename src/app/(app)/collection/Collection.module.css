@@ -109,3 +109,64 @@
     font-variant-numeric: tabular-nums;
   }
 }
+
+/* A sortable column heading: the label as a plain button, an arrow on the sorted one. */
+.sortButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+
+  &:hover {
+    text-decoration: underline;
+  }
+}
+
+.sortIcon {
+  display: inline-flex;
+  width: 14px;
+  height: 14px;
+}
+
+/* "1–10 of 23" with Previous and Next, under the table. */
+.pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--app-s3);
+  margin-top: var(--app-s3);
+}
+
+.pagerButtons {
+  display: inline-flex;
+  gap: var(--app-s2);
+}
+
+.pagerButton {
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--app-line);
+  border-radius: var(--app-r);
+  background: var(--app-paper);
+  color: var(--app-ink);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+
+  &:hover:not(:disabled) {
+    background: var(--app-surface-2);
+  }
+
+  &:disabled {
+    color: var(--app-muted);
+    cursor: not-allowed;
+    opacity: 0.6;
+  }
+}
