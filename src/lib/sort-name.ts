@@ -28,8 +28,16 @@ export function parseArticles(input: string): string[] {
 export const formatArticles = (words: string[]) => words.join(', ');
 
 /**
- * A POSIX regular expression for a name that starts with one of the words and a space, with
- * something after it ("A-Team" and a set called just "The" are left alone). Null when there are no
+ * What separates an article from the next word: the same explicit characters for JavaScript and
+ * PostgreSQL, because `\s` follows each engine's own idea of whitespace (a no-break space, for one).
+ * Both engines read the escapes inside a bracket expression.
+ */
+const NO_BREAK_SPACE = String.fromCharCode(0xa0);
+const SPACE = String.raw` \t\n\r\f\v${NO_BREAK_SPACE}`;
+
+/**
+ * A POSIX regular expression for a name that starts with one of the words and a separator, with a
+ * word after it ("A-Team" and a set called just "The" are left alone). Null when there are no
  * words. Used with `regexp_replace(name, pattern, '', 'i')`.
  */
 export function sortNamePattern(words: string[]): string | null {
@@ -37,7 +45,7 @@ export function sortNamePattern(words: string[]): string | null {
     .filter((w) => w !== '')
     .map((w) => w.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&'))
     .join('|');
-  return alt === '' ? null : `^(?:${alt})\\s+(?=\\S)`;
+  return alt === '' ? null : `^(?:${alt})[${SPACE}]+(?=[^${SPACE}])`;
 }
 
 /** The same rule in JS: the name a set sorts under. */

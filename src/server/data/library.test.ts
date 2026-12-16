@@ -7,6 +7,9 @@ import { addCopies } from './copies';
 import { listLibrary } from './library';
 import { getLibrarySettings, updateLibrarySettings } from './library-settings';
 import { PAGE_SIZE, parseLibraryFilters, type LibraryFilters } from './library-filters';
+import { asc } from 'drizzle-orm';
+
+import { librarySettings, sets } from '../db/schema';
 import { createLocation } from './places';
 import { createSet, listBrandSets, type SetInput } from './sets';
 import { createTheme } from './themes';
@@ -408,5 +411,84 @@ describe('library name sort and leading articles', () => {
     const [entry] = await historyFor(w.admin, 'library_settings', w.admin.householdId);
     expect(entry?.changes.ignoreLeadingArticles).toEqual([false, true]);
     expect(entry?.changes.leadingArticles).toEqual(['a, an, the', 'the']);
+  });
+
+  it('agrees with the JavaScript rule on a no-break space', async () => {
+    const nb = String.fromCharCode(0xa0);
+    await mk({ name: `The${nb}Apple` });
+    await mk({ name: 'Banana' });
+    await updateLibrarySettings(w.admin, { ignoreLeadingArticles: true, leadingArticles: 'the' });
+    expect(await names({ sort: 'name' })).toEqual([`The${nb}Apple`, 'Banana']);
+  });
+
+  it('writes and audits nothing when a save changes nothing', async () => {
+    await updateLibrarySettings(w.admin, {
+      ignoreLeadingArticles: false,
+      leadingArticles: 'a, an, the',
+    });
+    expect(await historyFor(w.admin, 'library_settings', w.admin.householdId)).toEqual([]);
+    expect(await w.db.select().from(librarySettings)).toEqual([]);
+    await updateLibrarySettings(w.admin, {
+      ignoreLeadingArticles: true,
+      leadingArticles: 'a, an, the',
+    });
+    await updateLibrarySettings(w.admin, {
+      ignoreLeadingArticles: true,
+      leadingArticles: 'The, A, an',
+    });
+    expect(await historyFor(w.admin, 'library_settings', w.admin.householdId)).toHaveLength(1);
+  });
+
+  it('checks the raw fields before it uses them', async () => {
+    for (const bad of [
+      null,
+      {},
+      { ignoreLeadingArticles: 'yes' },
+      { ignoreLeadingArticles: true, leadingArticles: 5 },
+      { ignoreLeadingArticles: false, leadingArticles: new Blob(['the']) },
+      { ignoreLeadingArticles: true, leadingArticles: 'a'.repeat(501) },
+    ]) {
+      await expect(updateLibrarySettings(w.admin, bad)).rejects.toThrow();
+    }
+    expect(await w.db.select().from(librarySettings)).toEqual([]);
+  });
+
+  it('keeps the saved words when a switch-off save leaves the words out', async () => {
+    await updateLibrarySettings(w.admin, {
+      ignoreLeadingArticles: true,
+      leadingArticles: 'le, la',
+    });
+    await updateLibrarySettings(w.admin, { ignoreLeadingArticles: false });
+    expect(await getLibrarySettings(w.admin)).toEqual({
+      ignoreLeadingArticles: false,
+      leadingArticles: ['le', 'la'],
+    });
+    await expect(updateLibrarySettings(w.admin, { ignoreLeadingArticles: true })).rejects.toThrow(
+      /at least one word/,
+    );
+  });
+
+  it('keeps words saved by an overlapping save when the other one leaves them out', async () => {
+    await updateLibrarySettings(w.admin, { ignoreLeadingArticles: true, leadingArticles: 'the' });
+    await Promise.all([
+      updateLibrarySettings(w.admin, { ignoreLeadingArticles: true, leadingArticles: 'le' }),
+      updateLibrarySettings(w.admin, { ignoreLeadingArticles: false }),
+    ]);
+    const saved = await getLibrarySettings(w.admin);
+    expect(saved.leadingArticles).toEqual(['le']);
+    // Whatever order they ran in, each change that took effect has its own entry.
+    const entries = await historyFor(w.admin, 'library_settings', w.admin.householdId);
+    expect(entries.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('sorts a brand’s sets by name as typed while the setting is off', async () => {
+    await mk({ name: 'alpha' });
+    await mk({ name: 'Zeta' });
+    const order = (await listBrandSets(w.admin, w.legoId)).map((x) => x.name);
+    const plain = await w.db
+      .select({ name: sets.name })
+      .from(sets)
+      .orderBy(asc(sets.name), asc(sets.id));
+    expect(order).toEqual(plain.map((x) => x.name));
   });
 });

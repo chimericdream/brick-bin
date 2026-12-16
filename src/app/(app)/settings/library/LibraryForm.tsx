@@ -7,7 +7,7 @@ import { Note } from '@/components/Note';
 import ui from '@/components/ui/ui.module.css';
 import { sortName } from '@/lib/sort-name';
 
-import { updateLibrarySettingsAction } from '../actions';
+import { updateLibrarySettingsAction, type FormState } from '../actions';
 
 const EXAMPLE = ['The Amazing Spider-Man', 'The Milky Way Galaxy', 'A Visit to the Zoo'];
 
@@ -27,7 +27,12 @@ export function LibraryForm({
 }) {
   const [on, setOn] = useState(ignoreLeadingArticles);
   const [words, setWords] = useState(leadingArticles);
-  const [state, formAction, pending] = useActionState(updateLibrarySettingsAction, {});
+  // What the last save said belongs to the values it saved, so it goes once either field changes.
+  const [edited, setEdited] = useState(false);
+  const [state, formAction, pending] = useActionState(async (prev: FormState, fd: FormData) => {
+    setEdited(false);
+    return updateLibrarySettingsAction(prev, fd);
+  }, {});
 
   const skipped = on ? previewWords(words) : [];
   return (
@@ -35,8 +40,8 @@ export function LibraryForm({
       <div className={ui.panelHead}>
         <h2>Sorting names</h2>
       </div>
-      {state.error && <Note variant="error">{state.error}</Note>}
-      {state.ok && (
+      {!edited && state.error && <Note variant="error">{state.error}</Note>}
+      {!edited && state.ok && (
         <div role="status">
           <Note>Saved.</Note>
         </div>
@@ -46,14 +51,20 @@ export function LibraryForm({
         label="Ignore a leading “A”, “An” or “The” when sorting"
         description="Sets sort by the rest of the name, so “The Milky Way Galaxy” sorts with the M sets. Names still show in full."
         checked={on}
-        onChange={(e) => setOn(e.currentTarget.checked)}
+        onChange={(e) => {
+          setOn(e.currentTarget.checked);
+          setEdited(true);
+        }}
       />
       <TextInput
         name="leadingArticles"
         label="Words to ignore"
         description="Separate words with commas. Add other languages if you need them, such as “le, la, les”."
         value={words}
-        onChange={(e) => setWords(e.currentTarget.value)}
+        onChange={(e) => {
+          setWords(e.currentTarget.value);
+          setEdited(true);
+        }}
         disabled={!on}
       />
       {on && (

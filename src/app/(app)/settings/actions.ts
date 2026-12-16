@@ -158,9 +158,11 @@ export async function createUserAction(_p: FormState, fd: FormData) {
 /** How names sort in the library. Admins only, audited. */
 export async function updateLibrarySettingsAction(_p: FormState, fd: FormData) {
   return run('/settings/library', async (ctx) => {
+    // Raw fields: the browser leaves out an unchecked box and a disabled field, and the data layer
+    // validates what is there.
     await updateLibrarySettings(ctx, {
       ignoreLeadingArticles: fd.get('ignoreLeadingArticles') !== null,
-      leadingArticles: str(fd, 'leadingArticles'),
+      leadingArticles: fd.get('leadingArticles') ?? undefined,
     });
     // The order of every list of sets can change.
     revalidatePath('/sets');

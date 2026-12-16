@@ -284,11 +284,18 @@ export async function trashSet(ctx: DataContext, id: string): Promise<TrashSetRe
 
 export async function listBrandSets(ctx: DataContext, brandId: string) {
   const articles = activeArticles(await getLibrarySettings(ctx));
-  return ctx.db
-    .select({ id: sets.id, name: sets.name, setNumber: sets.setNumber })
-    .from(sets)
-    .where(and(setVisibilityCondition(ctx), eq(sets.brandId, brandId)))
-    .orderBy(asc(nameSortKey(sets.name, articles)), asc(sets.name), asc(sets.id));
+  return (
+    ctx.db
+      .select({ id: sets.id, name: sets.name, setNumber: sets.setNumber })
+      .from(sets)
+      .where(and(setVisibilityCondition(ctx), eq(sets.brandId, brandId)))
+      // With the setting off, the order is exactly what it was before it existed.
+      .orderBy(
+        ...(articles.length ? [asc(nameSortKey(sets.name, articles))] : []),
+        asc(sets.name),
+        asc(sets.id),
+      )
+  );
 }
 
 export interface SetSummary {

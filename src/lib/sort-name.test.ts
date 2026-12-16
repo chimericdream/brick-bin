@@ -33,6 +33,11 @@ describe('sortName', () => {
     expect(sortName('The', DEFAULT_ARTICLES)).toBe('the');
     expect(sortName('The A Team', DEFAULT_ARTICLES)).toBe('a team');
   });
+  it('treats a no-break space as a separator, and a trailing one as no word', () => {
+    const nb = String.fromCharCode(0xa0);
+    expect(sortName(`The${nb}Apple`, DEFAULT_ARTICLES)).toBe('apple');
+    expect(sortName(`The${nb}`, DEFAULT_ARTICLES)).toBe(`the${nb}`);
+  });
   it('does nothing with no words', () => {
     expect(sortName('The Milky Way Galaxy', [])).toBe('the milky way galaxy');
     expect(sortNamePattern([])).toBeNull();
