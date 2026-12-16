@@ -60,22 +60,32 @@ test.describe('collection and value', () => {
     await page.goto('/collection');
     const brands = page.getByRole('region', { name: 'By brand' });
     const names = brands.locator('tbody th');
-    // Biggest value first, ten to a page.
+    // A to Z by name to start, ten to a page.
     await expect(names).toHaveCount(10);
-    await expect(names.first()).toHaveText('Brand 12');
-    await expect(brands.getByText('1–10 of 12')).toBeVisible();
-    await brands.getByRole('button', { name: 'Next' }).click();
-    await expect(names).toHaveText(['Brand 02', 'Brand 01']);
-    await expect(brands.getByText('11–12 of 12')).toBeVisible();
-    await expect(brands.getByRole('button', { name: 'Next' })).toBeDisabled();
-    // Sorting by name goes A to Z, then Z to A.
-    await brands.getByRole('button', { name: 'Name' }).click();
+    await expect(names.first()).toHaveText('Brand 01');
     await expect(brands.getByRole('columnheader', { name: 'Name' })).toHaveAttribute(
       'aria-sort',
       'ascending',
     );
-    await expect(names.first()).toHaveText('Brand 01');
+    await expect(brands.getByText('1–10 of 12')).toBeVisible();
+    await brands.getByRole('button', { name: 'Next' }).click();
+    await expect(names).toHaveText(['Brand 11', 'Brand 12']);
+    await expect(brands.getByText('11–12 of 12')).toBeVisible();
+    await expect(brands.getByRole('button', { name: 'Next' })).toBeDisabled();
+    // A second click on Name reverses it.
     await brands.getByRole('button', { name: 'Name' }).click();
+    await expect(brands.getByRole('columnheader', { name: 'Name' })).toHaveAttribute(
+      'aria-sort',
+      'descending',
+    );
+    await expect(names.first()).toHaveText('Brand 12');
+    // A number column starts with the biggest.
+    await brands.getByRole('button', { name: 'Copies' }).click();
+    await expect(brands.getByRole('columnheader', { name: 'Copies' })).toHaveAttribute(
+      'aria-sort',
+      'descending',
+    );
+    await brands.getByRole('button', { name: 'Value' }).click();
     await expect(names.first()).toHaveText('Brand 12');
     // The theme table holds one row, so it has no pager.
     await expect(page.getByRole('navigation', { name: 'By theme pages' })).toHaveCount(0);

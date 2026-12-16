@@ -38,7 +38,7 @@ const columns: ColumnDef<typeof features, Breakdown>[] = [
 ];
 
 const initialState = {
-  sorting: [{ id: 'value', desc: true }],
+  sorting: [{ id: 'name', desc: false }],
   pagination: { pageIndex: 0, pageSize: PAGE_SIZE },
 };
 
