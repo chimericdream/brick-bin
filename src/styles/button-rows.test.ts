@@ -13,23 +13,41 @@ import { describe, expect, it } from 'vitest';
 const root = join(__dirname, '..');
 const read = (path: string) => readFileSync(join(root, path), 'utf8');
 
-/** The declarations of the first rule whose selector is exactly `selector`, at any nesting depth. */
+/** CSS with comments dropped and whitespace collapsed, so a selector can be matched literally. */
+const normalize = (css: string) =>
+  css
+    .replace(/\/\*[\s\S]*?\*\//g, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/\( /g, '(')
+    .replace(/ \)/g, ')');
+
+/**
+ * The declarations of the rule whose selector is exactly `selector` (matched literally, at any
+ * nesting depth). `selector` itself is given in normalized form.
+ */
 function declarations(css: string, selector: string): string {
-  const start = css.search(new RegExp(`(^|\\n)\\s*${selector.replace('.', '\\.')}\\s*\\{`));
-  expect(start, `${selector} rule exists`).toBeGreaterThanOrEqual(0);
-  const open = css.indexOf('{', start);
+  const text = normalize(css);
+  const needle = `${selector} {`;
+  let at = text.indexOf(needle);
+  // A rule starts the file or follows the end of another rule or declaration.
+  while (at > 0 && !/[{};]\s*$/.test(text.slice(0, at))) at = text.indexOf(needle, at + 1);
+  expect(at, `${selector} rule exists`).toBeGreaterThanOrEqual(0);
+  const open = at + needle.length - 1;
   let depth = 0;
-  for (let i = open; i < css.length; i++) {
-    if (css[i] === '{') depth++;
-    if (css[i] === '}' && --depth === 0) return css.slice(open + 1, i);
+  for (let i = open; i < text.length; i++) {
+    if (text[i] === '{') depth++;
+    if (text[i] === '}' && --depth === 0) return text.slice(open + 1, i);
   }
   throw new Error(`${selector} is not closed`);
 }
 
+const BRICK_BUTTON =
+  ".mantine-Button-root:is(:not([data-variant]), [data-variant='filled'], [data-variant='primary'])";
+
 describe('button rows line up a brick button with flat ones', () => {
   it('the global brick button keeps its stud margin, which is why rows must bottom-align', () => {
-    const css = read('app/globals.css');
-    expect(css).toMatch(/margin-top:\s*var\(--stud-h\)/);
+    const body = declarations(read('app/globals.css'), BRICK_BUTTON);
+    expect(body).toMatch(/margin-top:\s*var\(--stud-h\)/);
   });
 
   const rows: [string, string, string][] = [
