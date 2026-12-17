@@ -61,6 +61,23 @@ describe('totals', () => {
   });
 });
 
+describe('copies without a price', () => {
+  it('lists them by set name, numbered as the set page numbers them; zero is a price', async () => {
+    const b = await mk({ name: 'B' });
+    const a = await mk({ name: 'A' });
+    await addCopies(w.admin, b.id, {});
+    await addCopies(w.admin, a.id, { pricePaidCents: 500 });
+    await addCopies(w.admin, a.id, { acquiredOn: '2026-03-01' });
+    await addCopies(w.admin, a.id, { pricePaidCents: 0 }); // a gift: has a price
+    const c = await getCollection(w.admin, NOW);
+    expect(c.unpriced).toMatchObject([
+      { setId: a.id, setName: 'A', position: 2, of: 3, acquiredOn: '2026-03-01' },
+      { setId: b.id, setName: 'B', position: 1, of: 1, acquiredOn: null },
+    ]);
+    expect(c.unpriced).toHaveLength(c.copies - c.copiesWithPrice);
+  });
+});
+
 describe('breakdowns', () => {
   it('groups by brand, by top-level theme (children roll up) and by build state', async () => {
     const cada = await createBrand(w.admin, { name: 'CaDA' });

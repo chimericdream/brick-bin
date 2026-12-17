@@ -30,6 +30,11 @@ test.describe('collection and value', () => {
       page.locator('dl > div').filter({ has: page.getByText(label, { exact: true }) });
     await expect(stat('Paid')).toContainText('$699.99');
     await expect(stat('Paid')).toContainText('2 of 3 copies have a price');
+    await stat('Paid').getByRole('link', { name: 'See the 1 without' }).click();
+    const unpriced = page.getByRole('region', { name: 'No price paid' }).first();
+    await expect(unpriced).toBeInViewport();
+    await expect(unpriced.locator('tbody tr')).toHaveCount(1);
+    await expect(unpriced.getByRole('link', { name: 'Crane' })).toBeVisible();
     await expect(stat('Estimated value')).toContainText('$790.00');
     await expect(stat('Difference')).toContainText('+$90.01'); // (700 + 90) - (599.99 + 100)
 

@@ -1,4 +1,4 @@
-import { and, eq, sql } from 'drizzle-orm';
+import { and, asc, eq, sql } from 'drizzle-orm';
 
 import { effectiveCopyValue, type ValueSource } from '../../lib/value';
 import { currentBeValue } from '../brickeconomy/copy-value';
@@ -44,6 +44,15 @@ export interface CollectionSummary {
     valuedOn: string | null;
   }[];
   sealed: { setId: string; name: string; copies: number }[];
+  /** Every copy with no price paid, by set name. `position` of `of` is as the set page numbers it. */
+  unpriced: {
+    copyId: string;
+    setId: string;
+    setName: string;
+    position: number;
+    of: number;
+    acquiredOn: string | null;
+  }[];
   withMissing: { copies: number; pieces: number };
 }
 
@@ -72,7 +81,7 @@ export async function getCollection(
       paid: copies.pricePaidCents,
       estimated: copies.estimatedValueCents,
       valuedOn: copies.valuedOn,
-      createdAt: copies.createdAt,
+      acquiredOn: copies.acquiredOn,
       missing: sql<number>`(select coalesce(sum(m.quantity), 0)::int from copy_missing_items m
         where m.copy_id = ${copies.id} and m.resolved_at is null)`,
       // What BrickEconomy has said, so the totals use the same number the set page shows.
@@ -93,7 +102,9 @@ export async function getCollection(
       setValues,
       and(eq(setValues.setId, sets.id), eq(setValues.householdId, ctx.householdId)),
     )
-    .where(and(copyVisibilityCondition(ctx)));
+    .where(and(copyVisibilityCondition(ctx)))
+    // The set page's order, so "copy 2 of 3" means the same copy there.
+    .orderBy(asc(copies.createdAt), asc(copies.id));
 
   const themeRows = await ctx.db
     .select({ id: themes.id, name: themes.name, parentId: themes.parentId })
@@ -139,13 +150,25 @@ export async function getCollection(
   let pieces = 0;
   const missing = { copies: 0, pieces: 0 };
   const stale: CollectionSummary['staleValues'] = [];
+  const unpriced: Omit<CollectionSummary['unpriced'][number], 'of'>[] = [];
+  const copiesPerSet = new Map<string, number>();
 
   for (const r of rows) {
     setIds.add(r.setId);
+    const position = (copiesPerSet.get(r.setId) ?? 0) + 1;
+    copiesPerSet.set(r.setId, position);
     pieces += r.pieceCount ?? 0;
     if (r.paid !== null) {
       paidCents += r.paid;
       copiesWithPrice++;
+    } else {
+      unpriced.push({
+        copyId: r.copyId,
+        setId: r.setId,
+        setName: r.setName,
+        position,
+        acquiredOn: r.acquiredOn,
+      });
     }
     // Own number first, then BrickEconomy's, then what the retail price implies (src/lib/value.ts).
     const value = effectiveCopyValue({
@@ -232,6 +255,14 @@ export async function getCollection(
       )
       .slice(0, 50),
     sealed: [...sealedBySet.values()].toSorted((a, b) => a.name.localeCompare(b.name)),
+    unpriced: unpriced
+      .map((u) => ({ ...u, of: copiesPerSet.get(u.setId) ?? 1 }))
+      .toSorted(
+        (a, b) =>
+          a.setName.localeCompare(b.setName) ||
+          a.setId.localeCompare(b.setId) ||
+          a.position - b.position,
+      ),
     withMissing: missing,
   };
 }
