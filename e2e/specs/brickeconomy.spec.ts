@@ -346,6 +346,24 @@ test.describe('Settings > BrickEconomy', () => {
     await syncNow(page);
     expect(brickeconomy.count('/collection/sets')).toBe(1);
   });
+
+  test('BE-12 the Sync and Refresh buttons sit on one line, the brick and the flat one', async ({
+    page,
+    db,
+  }) => {
+    await db.seedSet({ name: 'Falcon', setNumber: '75001', copies: [{ buildState: 'sealed' }] });
+    await page.goto('/settings/brickeconomy');
+    const sync = page.getByRole('button', { name: 'Sync now' }).first();
+    const refresh = page.getByRole('button', { name: /Refresh \d+ stalest sets/ });
+    await expect(sync).toBeVisible();
+    // The brick button's studs add margin on top of it; the two buttons are still the same
+    // height and share a bottom edge, so their labels line up.
+    const a = await sync.boundingBox();
+    const b = await refresh.boundingBox();
+    expect(a && b).toBeTruthy();
+    expect(Math.abs(a!.y + a!.height - (b!.y + b!.height))).toBeLessThan(1);
+    expect(Math.abs(a!.height - b!.height)).toBeLessThan(1);
+  });
 });
 
 test.describe('the set page', () => {

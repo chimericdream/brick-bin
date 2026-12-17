@@ -70,7 +70,7 @@
   display: flex;
   flex-wrap: wrap;
   grid-column: 1 / -1;
-  align-items: center;
+  align-items: flex-end;
   gap: 6px;
 
   @media (min-width: 768px) {
