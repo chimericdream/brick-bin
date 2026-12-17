@@ -141,7 +141,8 @@
 .actions {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  /* Bottom-aligned, so a brick button (its studs add margin on top) lines up with flat ones. */
+  align-items: flex-end;
   gap: var(--app-s2);
 }
 
