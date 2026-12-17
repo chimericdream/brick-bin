@@ -64,6 +64,12 @@ export default async function CollectionPage() {
           <dd className={classes.figure}>{formatMoney(c.paidCents)}</dd>
           <dd className={classes.covers}>
             {c.copiesWithPrice} of {c.copies} copies have a price
+            {c.unpriced.length > 0 && (
+              <>
+                {' · '}
+                <a href="#no-price">See the {c.unpriced.length} without</a>
+              </>
+            )}
           </dd>
         </div>
         <div>
@@ -229,6 +235,50 @@ export default async function CollectionPage() {
               </TableScroll>
             )}
           </section>
+
+          {c.unpriced.length > 0 && (
+            <section id="no-price" aria-labelledby="h-price" className={`${ui.panel} ${ui.pad}`}>
+              <div>
+                <div className={ui.panelHead}>
+                  <h2 id="h-price">
+                    No price paid
+                    <small className={ui.count}>{c.unpriced.length}</small>
+                  </h2>
+                </div>
+                <p className={ui.small}>Open a set and edit the copy to add what you paid.</p>
+              </div>
+              <TableScroll label="No price paid">
+                <table className={ui.table}>
+                  <thead>
+                    <tr>
+                      <th scope="col">Set</th>
+                      <th scope="col" className={ui.r}>
+                        Copy
+                      </th>
+                      <th scope="col" className={ui.r}>
+                        Acquired
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {c.unpriced.map((u) => (
+                      <tr key={u.copyId}>
+                        <th scope="row">
+                          <Link href={`/sets/${u.setId}`}>{u.setName}</Link>
+                        </th>
+                        <td className={ui.r}>
+                          {u.position} of {u.of}
+                        </td>
+                        <td className={ui.r}>
+                          {when(u.acquiredOn) ?? <span className={ui.muted}>Not set</span>}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </TableScroll>
+            </section>
+          )}
         </div>
       )}
     </>
