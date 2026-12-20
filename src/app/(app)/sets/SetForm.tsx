@@ -189,7 +189,7 @@ export function SetForm({
                   name="brandId"
                   label="Brand"
                   data={brands}
-                  defaultValue={d.brandId ?? brands[0]?.value ?? null}
+                  defaultValue={d.brandId ?? null}
                   clearable
                   searchable
                   required
