@@ -5,6 +5,8 @@ import { KID, MEMBER } from '../support/roles';
 test.describe('adding sets', () => {
   test('SET-01 adds a LEGO set with three copies at once @smoke', async ({ page, db }) => {
     await page.goto('/sets/new');
+    await expect(page.getByRole('combobox', { name: label('Brand') })).toHaveValue('');
+    await choose(page, page, 'Brand', 'LEGO');
     await page.getByLabel(label('Name')).fill('Titanic');
     await page.getByLabel('Set number').fill('10294');
     await page.getByLabel(label('Pieces')).fill('9090');
@@ -36,6 +38,7 @@ test.describe('adding sets', () => {
   test('SET-03 a duplicate brand and number links to the existing set', async ({ page, db }) => {
     const id = await db.seedSet({ name: 'Existing', setNumber: '42188' });
     await page.goto('/sets/new');
+    await choose(page, page, 'Brand', 'LEGO');
     await page.getByLabel(label('Name')).fill('Same number');
     await page.getByLabel('Set number').fill('42188');
     await page.getByRole('button', { name: 'Add set' }).click();
@@ -49,6 +52,7 @@ test.describe('adding sets', () => {
 
   test('SET-04 rejects a bad price and keeps nothing', async ({ page, db }) => {
     await page.goto('/sets/new');
+    await choose(page, page, 'Brand', 'LEGO');
     await page.getByLabel(label('Name')).fill('Pricey');
     await page.getByLabel('Retail price').fill('lots');
     await page.getByRole('button', { name: 'Add set' }).click();
@@ -238,6 +242,7 @@ test.describe('settings', () => {
   test('ACT-01 activity names who did what', async ({ page, db }) => {
     await db.seedSet({ name: 'Seeded' });
     await page.goto('/sets/new');
+    await choose(page, page, 'Brand', 'LEGO');
     await page.getByLabel(label('Name')).fill('Via the form');
     await page.getByRole('button', { name: 'Add set' }).click();
     await expect(page).toHaveURL(/\/sets\/[0-9a-f-]{36}$/);
