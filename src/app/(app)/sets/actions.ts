@@ -8,7 +8,7 @@ import { catalogConfig } from '@/server/catalog/config';
 import { applyResync, previewResync, type ResyncKey } from '@/server/catalog/resync';
 import { fetchCatalogCover } from '@/server/catalog/cover';
 import { catalogThemeChain, getCatalogSet } from '@/server/catalog/reference';
-import { createBrand, listBrands } from '@/server/data/brands';
+import { createBrand } from '@/server/data/brands';
 import { findOrCreateThemeChain } from '@/server/data/themes';
 import type { BuildState } from '@/server/data/completeness';
 import {
@@ -90,12 +90,10 @@ export async function saveSetAction(
     const newBrand = text(fd, 'newBrandName');
     if (newBrand) brandId = (await createBrand(ctx, { name: newBrand })).id;
 
-    // A link to the Rebrickable catalog is only kept for LEGO-brand sets that really are in the catalog.
+    // A link is kept whatever the brand (Rebrickable lists Duplo under LEGO numbers), as long as
+    // the set really is in the catalog.
     const wantedLink = text(fd, 'rbSetNum');
-    const isLego = wantedLink
-      ? (await listBrands(ctx)).find((b) => b.id === brandId)?.isLego === true
-      : false;
-    const catalogSet = wantedLink && isLego ? await getCatalogSet(ctx.db, wantedLink) : null;
+    const catalogSet = wantedLink ? await getCatalogSet(ctx.db, wantedLink) : null;
 
     const input: SetInput = {
       brandId: brandId ?? '',

@@ -24,7 +24,7 @@ export async function loadFormOptions(ctx: DataContext) {
   };
 }
 
-/** What the add-set form needs for the LEGO catalog lookup. */
+/** What the set form needs for the catalog lookup. */
 export async function loadLookup(ctx: DataContext) {
   const [brands, status] = await Promise.all([listBrands(ctx), catalogStatus(ctx.db)]);
   return {

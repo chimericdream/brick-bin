@@ -28,8 +28,8 @@ export interface ResyncPreview {
 const str = (v: unknown) => (v === null || v === undefined ? null : String(v));
 
 /**
- * What re-syncing a linked set would change, as a field-by-field diff. Nothing is written. Only
- * LEGO-brand sets linked to a catalog set can be re-synced; anything else returns null.
+ * What re-syncing a linked set would change, as a field-by-field diff. Nothing is written. A set of
+ * any brand that is linked to a catalog set can be re-synced; anything else returns null.
  */
 export async function previewResync(
   ctx: DataContext,
@@ -37,7 +37,7 @@ export async function previewResync(
 ): Promise<ResyncPreview | null> {
   assertCanWrite(ctx);
   const detail = await getSet(ctx, setId);
-  if (!detail?.set.rbSetNum || !detail.brand.isLego) return null;
+  if (!detail?.set.rbSetNum) return null;
   const catalog = await getCatalogSet(ctx.db, detail.set.rbSetNum);
   if (!catalog) return null;
 
@@ -80,8 +80,7 @@ export async function applyResync(
 ): Promise<{ applied: ResyncKey[]; coverFailed: boolean }> {
   assertCanWrite(ctx);
   const detail = await getSet(ctx, setId);
-  if (!detail?.set.rbSetNum || !detail.brand.isLego)
-    throw new Error('This set is not linked to the catalog');
+  if (!detail?.set.rbSetNum) throw new Error('This set is not linked to the catalog');
   const catalog = await getCatalogSet(ctx.db, detail.set.rbSetNum);
   if (!catalog) throw new Error('The catalog no longer has this set');
 

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { ActionIcon, Button, Modal, TextInput, UnstyledButton } from '@mantine/core';
 import { IconBarcode, IconSearch } from '@tabler/icons-react';
 import Link from 'next/link';
@@ -33,14 +33,25 @@ interface Props {
   onPick: (hit: CatalogHit) => void;
   /** A scanned title with no catalog match still prefills the name. */
   onTitle: (title: string) => void;
+  /** Just the search, for a dialog that already has its own title. */
+  bare?: boolean;
+  /** Searched for as soon as the lookup opens. */
+  initialQuery?: string;
 }
 
 /**
  * Looks up a LEGO set in the imported catalog, by number or name or by scanning the box barcode.
  * Results are text only: no image is requested while someone types.
  */
-export function CatalogLookup({ catalogReady, canImport, onPick, onTitle }: Props) {
-  const [query, setQuery] = useState('');
+export function CatalogLookup({
+  catalogReady,
+  canImport,
+  onPick,
+  onTitle,
+  bare = false,
+  initialQuery = '',
+}: Props) {
+  const [query, setQuery] = useState(initialQuery);
   const [hits, setHits] = useState<CatalogHit[]>([]);
   const [message, setMessage] = useState<string | null>(null);
   const [scanning, setScanning] = useState(false);
@@ -54,17 +65,12 @@ export function CatalogLookup({ catalogReady, canImport, onPick, onTitle }: Prop
 
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  /** Typing starts a short timer, so a search runs when the typing pauses, not on every key. */
-  function onType(value: string) {
-    setQuery(value);
+  /** Searches after a short pause, so a search runs when the typing stops, not on every key. */
+  const schedule = useCallback((value: string) => {
     if (timer.current) clearTimeout(timer.current);
     const q = value.trim();
     const mine = ++seq.current;
-    if (q.length < 2) {
-      setHits([]);
-      setMessage(null);
-      return;
-    }
+    if (q.length < 2) return;
     timer.current = setTimeout(async () => {
       setBusy(true);
       try {
@@ -84,14 +90,23 @@ export function CatalogLookup({ catalogReady, canImport, onPick, onTitle }: Prop
         if (mine === seq.current) setBusy(false);
       }
     }, 250);
+  }, []);
+
+  function onType(value: string) {
+    setQuery(value);
+    if (value.trim().length < 2) {
+      setHits([]);
+      setMessage(null);
+    }
+    schedule(value);
   }
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    if (catalogReady) schedule(initialQuery);
+    return () => {
       if (timer.current) clearTimeout(timer.current);
-    },
-    [],
-  );
+    };
+  }, [catalogReady, initialQuery, schedule]);
 
   async function scanned(code: string) {
     setScanning(false);
@@ -120,13 +135,18 @@ export function CatalogLookup({ catalogReady, canImport, onPick, onTitle }: Prop
   }
 
   return (
-    <section className={`${ui.panel} ${ui.pad}`} aria-labelledby="lookup-heading">
-      <div className={ui.panelHead}>
-        <h2 id="lookup-heading">Look up a LEGO set</h2>
-        <p className={ui.small}>
-          Catalog data from <a href="https://rebrickable.com/">Rebrickable</a>
-        </p>
-      </div>
+    <section
+      className={bare ? undefined : `${ui.panel} ${ui.pad}`}
+      aria-labelledby={bare ? undefined : 'lookup-heading'}
+    >
+      {!bare && (
+        <div className={ui.panelHead}>
+          <h2 id="lookup-heading">Look up a LEGO set</h2>
+          <p className={ui.small}>
+            Catalog data from <a href="https://rebrickable.com/">Rebrickable</a>
+          </p>
+        </div>
+      )}
       {!catalogReady ? (
         <div role="status">
           <Note>
@@ -137,8 +157,8 @@ export function CatalogLookup({ catalogReady, canImport, onPick, onTitle }: Prop
               </>
             ) : (
               'Ask an admin to import it.'
-            )}{' '}
-            Other brands are always added by hand below.
+            )}
+            {!bare && ' Other brands are always added by hand below.'}
           </Note>
         </div>
       ) : (
@@ -192,6 +212,11 @@ export function CatalogLookup({ catalogReady, canImport, onPick, onTitle }: Prop
                 </li>
               ))}
             </ul>
+          )}
+          {bare && (
+            <p className={ui.small}>
+              Catalog data from <a href="https://rebrickable.com/">Rebrickable</a>
+            </p>
           )}
         </div>
       )}

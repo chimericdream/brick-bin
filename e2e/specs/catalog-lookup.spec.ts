@@ -199,7 +199,41 @@ test.describe('LEGO catalog lookup', () => {
     expect((await anonPage.request.get('/api/part-image/15/3001')).status()).toBe(401);
   });
 
-  test('CATL-09 off-brand sets never get a catalog link', async ({ page, db }) => {
+  test('CATL-10 a set of another brand can be linked by hand, keeps the link, and can be unlinked', async ({
+    page,
+    db,
+  }) => {
+    await db.seedCatalog();
+    const id = await db.seedSet({ name: 'Big ship', setNumber: '10294' });
+
+    await page.goto(`/sets/${id}/edit`);
+    await page.getByRole('button', { name: 'Link to Rebrickable' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Link to Rebrickable' });
+    // The set number is searched for on opening.
+    await dialog.getByRole('button', { name: /Titanic/ }).click();
+    await expect(page.getByText('Linked to Rebrickable set 10294-1')).toBeVisible();
+    // Linking leaves what was typed alone.
+    await expect(page.getByLabel(label('Name'))).toHaveValue('Big ship');
+
+    await page.getByRole('button', { name: 'New brand' }).click();
+    await page.getByLabel(label('New brand')).fill('Duplo');
+    await page.getByRole('button', { name: 'Save changes' }).click();
+
+    await expect(page.getByText('Linked to Rebrickable 10294-1')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Re-sync from catalog' })).toBeVisible();
+    const [linked] =
+      await db.sql`select s.rb_set_num, b.name as brand from sets s join brands b on b.id = s.brand_id where s.id = ${id}`;
+    expect(linked).toMatchObject({ rb_set_num: '10294-1', brand: 'Duplo' });
+
+    await page.goto(`/sets/${id}/edit`);
+    await page.getByRole('button', { name: 'Unlink' }).click();
+    await page.getByRole('button', { name: 'Save changes' }).click();
+    await expect(page.getByRole('heading', { name: 'Big ship', level: 1 })).toBeVisible();
+    const [unlinked] = await db.sql`select rb_set_num from sets where id = ${id}`;
+    expect(unlinked!.rb_set_num).toBeNull();
+  });
+
+  test('CATL-09 off-brand sets are not linked unless someone links them', async ({ page, db }) => {
     await db.seedCatalog();
     await page.goto('/sets/new');
     await expect(page.getByRole('list', { name: 'Catalog matches' })).toHaveCount(0);

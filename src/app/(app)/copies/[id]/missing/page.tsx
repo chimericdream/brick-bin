@@ -103,7 +103,7 @@ export default async function MissingPage({ params }: { params: Promise<{ id: st
         <MissingPicker
           copyId={id}
           setId={copy.set.id}
-          linked={Boolean(copy.set.rbSetNum) && copy.brand.isLego}
+          linked={Boolean(copy.set.rbSetNum)}
           setNum={copy.set.rbSetNum}
         />
       )}
