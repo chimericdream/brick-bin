@@ -97,6 +97,7 @@ export function CatalogLookup({
     if (value.trim().length < 2) {
       setHits([]);
       setMessage(null);
+      setBusy(false);
     }
     schedule(value);
   }
@@ -112,25 +113,31 @@ export function CatalogLookup({
     setScanning(false);
     setBusy(true);
     setMessage(null);
+    // A scan replaces any text search still waiting, and typing again replaces the scan.
+    if (timer.current) clearTimeout(timer.current);
+    const mine = ++seq.current;
     try {
       const res = await fetch(`/api/lookup/upc?code=${encodeURIComponent(code)}`);
       const data = (await res.json()) as { title: string | null; matches: CatalogHit[] };
+      if (mine !== seq.current) return;
+      setHits(data.matches);
       if (data.matches.length > 0) {
-        setHits(data.matches);
         setQuery('');
         setMessage(`Scanned: ${data.title}`);
       } else if (data.title) {
         onTitle(data.title);
         setMessage(
-          `Scanned “${data.title}”, but no catalog set matched. The name is filled in for you.`,
+          bare
+            ? `Scanned “${data.title}”, but no catalog set matched.`
+            : `Scanned “${data.title}”, but no catalog set matched. The name is filled in for you.`,
         );
       } else {
         setMessage('That barcode was not recognized. Search by number or name instead.');
       }
     } catch {
-      setMessage('The barcode lookup failed.');
+      if (mine === seq.current) setMessage('The barcode lookup failed.');
     } finally {
-      setBusy(false);
+      if (mine === seq.current) setBusy(false);
     }
   }
 
@@ -260,10 +267,12 @@ function Scanner({
     let stream: MediaStream | undefined;
     (async () => {
       try {
-        stream = await navigator.mediaDevices.getUserMedia({
+        const acquired = await navigator.mediaDevices.getUserMedia({
           video: { facingMode: 'environment' },
         });
-        if (!video.current) return;
+        // Closed while the camera was starting: the cleanup has already run, so stop it here.
+        if (run.stop || !video.current) return acquired.getTracks().forEach((t) => t.stop());
+        stream = acquired;
         video.current.srcObject = stream;
         await video.current.play();
         const detector = new BarcodeDetector({ formats: ['ean_13', 'upc_a', 'ean_8', 'upc_e'] });
@@ -273,7 +282,7 @@ function Scanner({
           await new Promise((r) => setTimeout(r, 300));
         }
       } catch {
-        onError('Could not open the camera.');
+        if (!run.stop) onError('Could not open the camera.');
       }
     })();
     return () => {

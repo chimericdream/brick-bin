@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, Checkbox, NumberInput, Select, Tabs, TextInput, Textarea } from '@mantine/core';
 import { IconSearch } from '@tabler/icons-react';
 
@@ -140,6 +140,23 @@ export function MissingPicker({
 
 type AddFn = (input: Parameters<typeof addMissingAction>[2]) => Promise<MissingState>;
 
+async function fetchInventory(copyId: string, params: URLSearchParams): Promise<InvResponse> {
+  const res = await fetch(`/api/copies/${copyId}/inventory?${params}`);
+  if (!res.ok) throw new Error(`The parts list request answered ${res.status}`);
+  return (await res.json()) as InvResponse;
+}
+
+function LoadFailed({ what, onRetry }: { what: string; onRetry: () => void }) {
+  return (
+    <div className={ui.stack}>
+      <Note variant="error">Couldn’t load {what}.</Note>
+      <Button variant="default" onClick={onRetry} className={classes.more}>
+        Try again
+      </Button>
+    </div>
+  );
+}
+
 // ---------------------------------------------------------------------------
 
 function InventoryTab({
@@ -157,43 +174,65 @@ function InventoryTab({
   const [color, setColor] = useState<string | null>(null);
   const [cat, setCat] = useState<string | null>(null);
   const [spares, setSpares] = useState(false);
-  const [data, setData] = useState<InvResponse | null>(null);
-  const [parts, setParts] = useState<InvPart[]>([]);
   const [qty, setQty] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(false);
   const debounced = useDebounced(q);
   /** One page of the inventory for the current filters. */
   const fetchPage = useCallback(
-    async (offset: number): Promise<InvResponse> => {
+    (offset: number) => {
       const p = new URLSearchParams({ offset: String(offset) });
       if (debounced) p.set('q', debounced);
       if (color) p.set('color', color);
       if (cat) p.set('cat', cat);
       if (spares) p.set('spares', '1');
-      const res = await fetch(`/api/copies/${copyId}/inventory?${p}`);
-      return (await res.json()) as InvResponse;
+      return fetchInventory(copyId, p);
     },
     [copyId, debounced, color, cat, spares],
   );
+  // What is on screen, what failed, and which filters (`from`) each belongs to.
+  type Page = { from: typeof fetchPage; data: InvResponse; parts: InvPart[] };
+  const [page, setPage] = useState<Page | null>(null);
+  const [failed, setFailed] = useState<{ from: typeof fetchPage; more: boolean } | null>(null);
+  const current = useRef(fetchPage);
 
   // A new set of filters replaces the grid. A slow answer for old filters is dropped.
-  useEffect(() => {
-    let live = true;
-    fetchPage(0).then((json) => {
-      if (!live) return;
-      setData(json);
-      setParts(json.parts ?? []);
-    });
-    return () => {
-      live = false;
-    };
+  const load = useCallback(() => {
+    fetchPage(0).then(
+      (json) => {
+        if (current.current !== fetchPage) return;
+        setPage({ from: fetchPage, data: json, parts: json.parts ?? [] });
+        setFailed(null);
+      },
+      () => current.current === fetchPage && setFailed({ from: fetchPage, more: false }),
+    );
   }, [fetchPage]);
+  useEffect(() => {
+    current.current = fetchPage;
+    load();
+  }, [fetchPage, load]);
+
+  const data = page?.data ?? null;
+  const parts = page?.parts ?? [];
+  /** The grid still shows the answer to earlier filters. */
+  const stale = page?.from !== fetchPage;
+  const error = failed?.from === fetchPage ? failed : null;
 
   async function showMore() {
     setLoading(true);
-    const json = await fetchPage(parts.length);
-    setParts((prev) => [...prev, ...(json.parts ?? [])]);
-    setLoading(false);
+    setFailed(null);
+    try {
+      const json = await fetchPage(parts.length);
+      // Dropped if the filters changed while this page was on its way.
+      setPage((prev) =>
+        prev?.from === fetchPage
+          ? { ...prev, parts: [...prev.parts, ...(json.parts ?? [])] }
+          : prev,
+      );
+    } catch {
+      setFailed({ from: fetchPage, more: true });
+    } finally {
+      setLoading(false);
+    }
   }
 
   if (data && data.version === null) {
@@ -246,14 +285,24 @@ function InventoryTab({
         onChange={(e) => setSpares(e.currentTarget.checked)}
         label={`Show spare parts${data?.spareCount ? ` (${data.spareCount})` : ''}`}
       />
-      <p className={ui.small} role="status">
-        {data?.total === undefined
-          ? 'Loading'
-          : `${data.total} ${data.total === 1 ? 'part' : 'parts'}`}
-        {data?.version ? ` · inventory version ${data.version}` : ''}
-      </p>
+      {error && !error.more ? (
+        <LoadFailed
+          what="the parts list"
+          onRetry={() => {
+            setFailed(null);
+            load();
+          }}
+        />
+      ) : (
+        <p className={ui.small} role="status">
+          {data?.total === undefined
+            ? 'Loading'
+            : `${data.total} ${data.total === 1 ? 'part' : 'parts'}`}
+          {data?.version ? ` · inventory version ${data.version}` : ''}
+        </p>
+      )}
 
-      <ul className={`${ui.panel} ${ui.rows}`}>
+      <ul className={`${ui.panel} ${ui.rows}`} hidden={Boolean(error && !error.more)}>
         {parts.map((p) => {
           const key = `${p.partNum}-${p.colorId}-${p.isSpare}`;
           const n = qty[key] ?? 1;
@@ -314,7 +363,8 @@ function InventoryTab({
           );
         })}
       </ul>
-      {data && data.total !== undefined && parts.length < data.total && (
+      {error?.more && <Note variant="error">Couldn’t load more parts.</Note>}
+      {!stale && data?.total !== undefined && parts.length < data.total && (
         <Button variant="default" loading={loading} onClick={showMore} className={classes.more}>
           Show more
         </Button>
@@ -327,15 +377,28 @@ function InventoryTab({
 
 function MinifigsTab({ copyId, add, busy }: { copyId: string; add: AddFn; busy: boolean }) {
   const [figs, setFigs] = useState<NonNullable<InvResponse['figs']> | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let live = true;
-    fetch(`/api/copies/${copyId}/inventory?tab=minifigs`)
-      .then((r) => r.json())
-      .then((j: InvResponse) => live && setFigs(j.figs ?? []));
+    fetchInventory(copyId, new URLSearchParams({ tab: 'minifigs', attempt: String(attempt) })).then(
+      (j) => live && setFigs(j.figs ?? []),
+      () => live && setFailed(true),
+    );
     return () => {
       live = false;
     };
-  }, [copyId]);
+  }, [copyId, attempt]);
+  if (failed)
+    return (
+      <LoadFailed
+        what="the minifigures"
+        onRetry={() => {
+          setFailed(false);
+          setAttempt(attempt + 1);
+        }}
+      />
+    );
   if (figs === null) return <p className={ui.muted}>Loading</p>;
   if (figs.length === 0)
     return <p className={ui.muted}>This set has no minifigures in the catalog.</p>;

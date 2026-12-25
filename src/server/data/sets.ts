@@ -172,19 +172,69 @@ export async function updateSet(ctx: DataContext, id: string, raw: SetInput) {
   });
 }
 
-/** Sets the cover path (an upload or a catalog image). Returns the previous path for cleanup. */
+/**
+ * Changes only the fields given, so an edit made to any other field in the meantime is kept. For
+ * writers that did not get the whole set from a form, such as a catalog re-sync.
+ */
+export async function updateSetFields(
+  ctx: DataContext,
+  id: string,
+  raw: Partial<Pick<SetInput, 'name' | 'year' | 'pieceCount' | 'themeId'>>,
+) {
+  assertCanWrite(ctx);
+  const values = setInput.pick({ name: true, year: true, pieceCount: true, themeId: true });
+  const input = Object.fromEntries(
+    Object.entries(raw).map(([key, value]) => [
+      key,
+      values.shape[key as keyof typeof raw].parse(value),
+    ]),
+  );
+  if (Object.keys(input).length === 0) return;
+  return ctx.db.transaction(async (tx) => {
+    const [before] = await tx
+      .select()
+      .from(sets)
+      .where(and(eq(sets.id, id), setVisibilityCondition(ctx)))
+      .for('update');
+    if (!before) throw new Error('Set not found');
+    if (input.themeId) {
+      const [theme] = await tx
+        .select({ id: themes.id })
+        .from(themes)
+        .where(and(eq(themes.id, String(input.themeId)), eq(themes.householdId, ctx.householdId)));
+      if (!theme) throw new Error('Unknown theme');
+    }
+    const [row] = await tx
+      .update(sets)
+      .set({ ...input, ...stampUpdate(ctx) })
+      .where(eq(sets.id, id))
+      .returning();
+    const changes = diffFields(pickAudited(before), pickAudited(row!));
+    if (Object.keys(changes).length > 0) {
+      await recordAudit(tx, ctx, { entityType: 'set', entityId: id, action: 'update', changes });
+    }
+  });
+}
+
+/**
+ * Sets the cover path (an upload or a catalog image). Returns the previous path for cleanup. With
+ * `onlyIfEmpty`, a set that has another cover by now keeps it, and the answer is `false`.
+ */
 export async function setCoverImage(
   ctx: DataContext,
   id: string,
   path: string | null,
-): Promise<string | null> {
+  opts: { onlyIfEmpty?: boolean } = {},
+): Promise<string | null | false> {
   assertCanWrite(ctx);
   return ctx.db.transaction(async (tx) => {
     const [before] = await tx
       .select({ coverImage: sets.coverImage })
       .from(sets)
-      .where(and(eq(sets.id, id), setVisibilityCondition(ctx)));
+      .where(and(eq(sets.id, id), setVisibilityCondition(ctx)))
+      .for('update');
     if (!before) throw new Error('Set not found');
+    if (opts.onlyIfEmpty && before.coverImage !== null && before.coverImage !== path) return false;
     await tx
       .update(sets)
       .set({ coverImage: path, ...stampUpdate(ctx) })
