@@ -167,7 +167,7 @@ Import bookkeeping (global):
 ### Catalog (household)
 
 **`brands`**: `name` (e.g. "LEGO", "Mould King"), `is_lego` (true for the seeded LEGO row, which
-enables catalog lookup and LEGO.com instruction links), `website_url`, `notes`, authorship,
+is the brand a catalog lookup picks, and enables LEGO.com instruction links), `website_url`, `notes`, authorship,
 stamps. Unique (`household_id`, lower(`name`)). Seeded at first run with **LEGO**. Members add
 other brands inline from the set form ("+ New brand"). A brand with sets cannot be deleted; an
 unused one is deleted for real (audited).
@@ -189,7 +189,7 @@ by `rb_theme_id`), so only themes you own sets in show up as filters.
 | `description`                                     | text, keeps line breaks                                                                            |
 | `retail_price_cents`                              | original RRP, manual                                                                               |
 | `cover_image`                                     | relative path under `DATA_DIR`                                                                     |
-| `rb_set_num`                                      | Rebrickable id when linked (`10294-1`). Drives re-sync and the set's part inventory                |
+| `rb_set_num`                                      | Rebrickable id when linked (`10294-1`), for any brand (Duplo). Drives re-sync and part inventory   |
 | `rb_inventory_version`                            | which inventory version the picker uses (default: the highest)                                     |
 | `designer`                                        | optional text, e.g. the MOC designer an off-brand kit is licensed from                             |
 | `hidden_from_restricted`                          | boolean, default false (section 7)                                                                 |

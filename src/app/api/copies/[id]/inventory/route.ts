@@ -22,10 +22,9 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
 
   const sp = new URL(req.url).searchParams;
   const version = int(sp.get('version'));
-  const inventory =
-    copy.set.rbSetNum && copy.brand.isLego
-      ? await loadSetInventory(ctx.db, copy.set.rbSetNum, version)
-      : null;
+  const inventory = copy.set.rbSetNum
+    ? await loadSetInventory(ctx.db, copy.set.rbSetNum, version)
+    : null;
   if (!inventory || inventory.version === null) {
     return Response.json({
       linked: Boolean(copy.set.rbSetNum),

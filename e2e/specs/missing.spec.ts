@@ -26,6 +26,22 @@ const tile = (page: Page, name: string, color?: string) =>
 const openList = (page: Page) => page.getByRole('region', { name: /Still missing/ });
 
 test.describe('missing pieces', () => {
+  test('MISS-13 a parts list that fails to load says so and can be tried again', async ({
+    page,
+    db,
+  }) => {
+    const { url } = await setup(db);
+    let fail = true;
+    await page.route('**/api/copies/*/inventory?*', (route) =>
+      fail ? route.fulfill({ status: 500, body: 'no' }) : route.continue(),
+    );
+    await page.goto(url);
+    await expect(page.getByText('Couldn’t load the parts list.')).toBeVisible();
+    fail = false;
+    await page.getByRole('button', { name: 'Try again' }).click();
+    await expect(tile(page, 'Plate 1 x 2', 'Red')).toBeVisible();
+  });
+
   test('MISS-01 adds parts from the set’s own inventory and shows them on the copy and in the library @smoke', async ({
     page,
     db,

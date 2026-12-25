@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { ActionIcon, Button, Modal, TextInput, UnstyledButton } from '@mantine/core';
 import { IconBarcode, IconSearch } from '@tabler/icons-react';
 import Link from 'next/link';
@@ -33,14 +33,25 @@ interface Props {
   onPick: (hit: CatalogHit) => void;
   /** A scanned title with no catalog match still prefills the name. */
   onTitle: (title: string) => void;
+  /** Just the search, for a dialog that already has its own title. */
+  bare?: boolean;
+  /** Searched for as soon as the lookup opens. */
+  initialQuery?: string;
 }
 
 /**
  * Looks up a LEGO set in the imported catalog, by number or name or by scanning the box barcode.
  * Results are text only: no image is requested while someone types.
  */
-export function CatalogLookup({ catalogReady, canImport, onPick, onTitle }: Props) {
-  const [query, setQuery] = useState('');
+export function CatalogLookup({
+  catalogReady,
+  canImport,
+  onPick,
+  onTitle,
+  bare = false,
+  initialQuery = '',
+}: Props) {
+  const [query, setQuery] = useState(initialQuery);
   const [hits, setHits] = useState<CatalogHit[]>([]);
   const [message, setMessage] = useState<string | null>(null);
   const [scanning, setScanning] = useState(false);
@@ -54,17 +65,12 @@ export function CatalogLookup({ catalogReady, canImport, onPick, onTitle }: Prop
 
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  /** Typing starts a short timer, so a search runs when the typing pauses, not on every key. */
-  function onType(value: string) {
-    setQuery(value);
+  /** Searches after a short pause, so a search runs when the typing stops, not on every key. */
+  const schedule = useCallback((value: string) => {
     if (timer.current) clearTimeout(timer.current);
     const q = value.trim();
     const mine = ++seq.current;
-    if (q.length < 2) {
-      setHits([]);
-      setMessage(null);
-      return;
-    }
+    if (q.length < 2) return;
     timer.current = setTimeout(async () => {
       setBusy(true);
       try {
@@ -84,49 +90,70 @@ export function CatalogLookup({ catalogReady, canImport, onPick, onTitle }: Prop
         if (mine === seq.current) setBusy(false);
       }
     }, 250);
+  }, []);
+
+  function onType(value: string) {
+    setQuery(value);
+    if (value.trim().length < 2) {
+      setHits([]);
+      setMessage(null);
+      setBusy(false);
+    }
+    schedule(value);
   }
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    if (catalogReady) schedule(initialQuery);
+    return () => {
       if (timer.current) clearTimeout(timer.current);
-    },
-    [],
-  );
+    };
+  }, [catalogReady, initialQuery, schedule]);
 
   async function scanned(code: string) {
     setScanning(false);
     setBusy(true);
     setMessage(null);
+    // A scan replaces any text search still waiting, and typing again replaces the scan.
+    if (timer.current) clearTimeout(timer.current);
+    const mine = ++seq.current;
     try {
       const res = await fetch(`/api/lookup/upc?code=${encodeURIComponent(code)}`);
       const data = (await res.json()) as { title: string | null; matches: CatalogHit[] };
+      if (mine !== seq.current) return;
+      setHits(data.matches);
       if (data.matches.length > 0) {
-        setHits(data.matches);
         setQuery('');
         setMessage(`Scanned: ${data.title}`);
       } else if (data.title) {
         onTitle(data.title);
         setMessage(
-          `Scanned “${data.title}”, but no catalog set matched. The name is filled in for you.`,
+          bare
+            ? `Scanned “${data.title}”, but no catalog set matched.`
+            : `Scanned “${data.title}”, but no catalog set matched. The name is filled in for you.`,
         );
       } else {
         setMessage('That barcode was not recognized. Search by number or name instead.');
       }
     } catch {
-      setMessage('The barcode lookup failed.');
+      if (mine === seq.current) setMessage('The barcode lookup failed.');
     } finally {
-      setBusy(false);
+      if (mine === seq.current) setBusy(false);
     }
   }
 
   return (
-    <section className={`${ui.panel} ${ui.pad}`} aria-labelledby="lookup-heading">
-      <div className={ui.panelHead}>
-        <h2 id="lookup-heading">Look up a LEGO set</h2>
-        <p className={ui.small}>
-          Catalog data from <a href="https://rebrickable.com/">Rebrickable</a>
-        </p>
-      </div>
+    <section
+      className={bare ? undefined : `${ui.panel} ${ui.pad}`}
+      aria-labelledby={bare ? undefined : 'lookup-heading'}
+    >
+      {!bare && (
+        <div className={ui.panelHead}>
+          <h2 id="lookup-heading">Look up a LEGO set</h2>
+          <p className={ui.small}>
+            Catalog data from <a href="https://rebrickable.com/">Rebrickable</a>
+          </p>
+        </div>
+      )}
       {!catalogReady ? (
         <div role="status">
           <Note>
@@ -137,8 +164,8 @@ export function CatalogLookup({ catalogReady, canImport, onPick, onTitle }: Prop
               </>
             ) : (
               'Ask an admin to import it.'
-            )}{' '}
-            Other brands are always added by hand below.
+            )}
+            {!bare && ' Other brands are always added by hand below.'}
           </Note>
         </div>
       ) : (
@@ -193,6 +220,11 @@ export function CatalogLookup({ catalogReady, canImport, onPick, onTitle }: Prop
               ))}
             </ul>
           )}
+          {bare && (
+            <p className={ui.small}>
+              Catalog data from <a href="https://rebrickable.com/">Rebrickable</a>
+            </p>
+          )}
         </div>
       )}
       <Modal opened={scanning} onClose={() => setScanning(false)} title="Scan a barcode" size={440}>
@@ -235,10 +267,12 @@ function Scanner({
     let stream: MediaStream | undefined;
     (async () => {
       try {
-        stream = await navigator.mediaDevices.getUserMedia({
+        const acquired = await navigator.mediaDevices.getUserMedia({
           video: { facingMode: 'environment' },
         });
-        if (!video.current) return;
+        // Closed while the camera was starting: the cleanup has already run, so stop it here.
+        if (run.stop || !video.current) return acquired.getTracks().forEach((t) => t.stop());
+        stream = acquired;
         video.current.srcObject = stream;
         await video.current.play();
         const detector = new BarcodeDetector({ formats: ['ean_13', 'upc_a', 'ean_8', 'upc_e'] });
@@ -248,7 +282,7 @@ function Scanner({
           await new Promise((r) => setTimeout(r, 300));
         }
       } catch {
-        onError('Could not open the camera.');
+        if (!run.stop) onError('Could not open the camera.');
       }
     })();
     return () => {

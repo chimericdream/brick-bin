@@ -6,7 +6,7 @@ import { requireContext } from '@/server/auth/current';
 import { getSet } from '@/server/data/sets';
 
 import { saveSetAction } from '../../actions';
-import { loadFormOptions } from '../../form-options';
+import { loadFormOptions, loadLookup } from '../../form-options';
 import { SetForm } from '../../SetForm';
 
 export const dynamic = 'force-dynamic';
@@ -18,7 +18,7 @@ export default async function EditSetPage({ params }: { params: Promise<{ id: st
   const detail = await getSet(ctx, id);
   if (!detail) notFound();
   const { set } = detail;
-  const options = await loadFormOptions(ctx);
+  const [options, lookup] = await Promise.all([loadFormOptions(ctx), loadLookup(ctx)]);
   return (
     <>
       <PageHead
@@ -32,6 +32,7 @@ export default async function EditSetPage({ params }: { params: Promise<{ id: st
         action={saveSetAction.bind(null, id)}
         setId={id}
         {...options}
+        lookup={lookup}
         defaults={{
           brandId: set.brandId,
           setNumber: set.setNumber,

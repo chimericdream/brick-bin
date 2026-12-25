@@ -5,6 +5,7 @@ import {
   Button,
   Checkbox,
   FileInput,
+  Modal,
   NumberInput,
   Select,
   TagsInput,
@@ -54,7 +55,7 @@ interface Props {
   members: Option[];
   tagSuggestions: string[];
   defaults?: SetDefaults;
-  /** LEGO catalog lookup: whether the catalog has been imported, and which brand is LEGO. */
+  /** Catalog lookup: whether the catalog has been imported, and which brand is LEGO. */
   lookup?: { catalogReady: boolean; legoBrandId: string | null; canImport: boolean } | null;
 }
 
@@ -107,9 +108,19 @@ export function SetForm({
       ? { ...defaults, name: scannedName }
       : defaults;
   const fieldsKey = picked?.setNum ?? scannedName ?? 'manual';
+  // A link chosen or removed by hand. Kept apart from `picked`, so linking leaves the fields alone.
+  const [manualLink, setManualLink] = useState<string | null | undefined>(undefined);
+  const rbSetNum = manualLink === undefined ? d.rbSetNum : manualLink;
+  const formRef = useRef<HTMLFormElement>(null);
+  // Null while the link dialog is closed; otherwise what it searches for on opening.
+  const [linkQuery, setLinkQuery] = useState<string | null>(null);
+  const openLinkDialog = () => {
+    const field = formRef.current?.elements.namedItem('setNumber');
+    setLinkQuery(field instanceof HTMLInputElement ? field.value.trim() : '');
+  };
 
   return (
-    <form action={formAction} encType="multipart/form-data" className={ui.narrow}>
+    <form ref={formRef} action={formAction} encType="multipart/form-data" className={ui.narrow}>
       {state.error && (
         <Note variant="error">
           {state.error}
@@ -128,11 +139,13 @@ export function SetForm({
           canImport={lookup.canImport}
           onPick={(h) => {
             setScannedName(null);
+            setManualLink(undefined);
             setNewBrand(false);
             setPicked(h);
           }}
           onTitle={(t) => {
             setPicked(null);
+            setManualLink(undefined);
             setScannedName(t);
           }}
         />
@@ -142,26 +155,33 @@ export function SetForm({
         <div className={ui.panelHead}>
           <h2 id="set-heading">The set</h2>
         </div>
-        {d.rbSetNum && (
+        {rbSetNum ? (
           <>
-            <input type="hidden" name="rbSetNum" value={d.rbSetNum} />
+            <input type="hidden" name="rbSetNum" value={rbSetNum} />
             <div role="status">
               <Note>
-                Linked to Rebrickable set <span className="app-mono">{d.rbSetNum}</span>.{' '}
+                Linked to Rebrickable set <span className="app-mono">{rbSetNum}</span>.{' '}
                 {creating &&
                   'The theme is added for you, and the cover is downloaded once when you save. '}
-                {picked && (
-                  <button
-                    type="button"
-                    className={classes.textButton}
-                    onClick={() => setPicked(null)}
-                  >
-                    Unlink
-                  </button>
-                )}
+                {!creating && manualLink && 'Save changes to keep the link. '}
+                <button
+                  type="button"
+                  className={classes.textButton}
+                  onClick={() => setManualLink(null)}
+                >
+                  Unlink
+                </button>
               </Note>
             </div>
           </>
+        ) : (
+          lookup && (
+            <div>
+              <Button variant="default" onClick={openLinkDialog}>
+                Link to Rebrickable
+              </Button>
+            </div>
+          )
         )}
         <div className={ui.row2}>
           <div className={ui.field}>
@@ -333,6 +353,30 @@ export function SetForm({
           </span>
         )}
       </div>
+
+      {lookup && (
+        <Modal
+          opened={linkQuery !== null}
+          onClose={() => setLinkQuery(null)}
+          title="Link to Rebrickable"
+          size={520}
+        >
+          {linkQuery !== null && (
+            <CatalogLookup
+              bare
+              initialQuery={linkQuery}
+              catalogReady={lookup.catalogReady}
+              canImport={lookup.canImport}
+              onPick={(h) => {
+                setManualLink(h.setNum);
+                setLinkQuery(null);
+              }}
+              // A scanned title with no match has nothing to link to; the lookup says so.
+              onTitle={() => {}}
+            />
+          )}
+        </Modal>
+      )}
     </form>
   );
 }

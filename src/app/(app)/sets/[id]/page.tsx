@@ -174,7 +174,7 @@ export default async function SetDetailPage({ params }: { params: Promise<{ id: 
   // Money never reaches a kid's page: the rows are only built for people who may edit.
   const showRetail = !restricted && set.retailPriceCents !== null;
   const showDesigner = !restricted && Boolean(set.designer);
-  const showCatalog = Boolean(set.rbSetNum && brand.isLego && canEdit);
+  const showCatalog = Boolean(set.rbSetNum && canEdit);
   const showHidden = set.hiddenFromRestricted && canEdit;
   const hasKv = showRetail || showDesigner || tags.length > 0 || showCatalog || showHidden;
 
