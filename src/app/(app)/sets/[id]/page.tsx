@@ -81,16 +81,21 @@ export default async function SetDetailPage({ params }: { params: Promise<{ id: 
     href: i.kind === 'file' ? `/api/instructions/${i.id}` : (i.url ?? '#'),
     sourceHost: i.kind === 'file' ? host(i.sourceUrl) : null,
   }));
-  // A link to the maker's own instructions page. Nothing is fetched from it.
-  const find =
-    brand.isLego && set.setNumber
-      ? {
-          label: 'Find on LEGO.com',
-          href: `https://www.lego.com/service/buildinginstructions/${encodeURIComponent(boxNumber(set.setNumber))}`,
-        }
-      : brand.websiteUrl
-        ? { label: `Find on ${brand.name} site`, href: brand.websiteUrl }
-        : null;
+  // Links to the maker's own instructions. Nothing is fetched from them.
+  const legoNumber =
+    brand.isLego && set.setNumber ? encodeURIComponent(boxNumber(set.setNumber)) : null;
+  const find = legoNumber
+    ? {
+        label: 'Find on LEGO.com',
+        href: `https://www.lego.com/service/buildinginstructions/${legoNumber}`,
+      }
+    : brand.websiteUrl
+      ? { label: `Find on ${brand.name} site`, href: brand.websiteUrl }
+      : null;
+  // A phone with the LEGO Builder app opens this link in the app; anything else is sent to the app
+  // store. It has to stay on lego.com (www.lego.com does not serve it), and it has to be linked
+  // directly: a redirect through this server would stop the app from opening.
+  const builderHref = legoNumber ? `https://lego.com/go/39/${legoNumber}` : null;
 
   // What a copy is worth is derived when it is shown (src/lib/value.ts): its own number first, then
   // BrickEconomy's, then what the set's price implies. A kid's page never gets here with money.
@@ -317,6 +322,7 @@ export default async function SetDetailPage({ params }: { params: Promise<{ id: 
         canEdit={canEdit}
         maxMb={Math.round(instructionsMaxBytes() / 1_048_576)}
         find={find}
+        builderHref={builderHref}
       />
 
       {canEdit && (

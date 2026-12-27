@@ -489,6 +489,12 @@
   gap: 4px;
 }
 
+.makerLinks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--app-s2);
+}
+
 .insButtons {
   display: flex;
   flex-wrap: wrap;

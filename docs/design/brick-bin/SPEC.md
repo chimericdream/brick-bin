@@ -619,7 +619,8 @@ No shell. Two parts:
     muted dash for a missing number). Stacked label-and-value rows under 768, four columns above.
   - Actions: "Edit copy", "Missing pieces" (both small quiet), "Remove copy" (danger text, pushed to
     the right).
-- **Instructions:** title with a count, "Find on LEGO.com" at the right. A list of items (a
+- **Instructions:** title with a count, "Open in LEGO Builder" (LEGO sets only) and "Find on
+  LEGO.com" at the right, wrapping on a narrow screen. A list of items (a
   `file-text` or `link` icon, the title as a link, a 14px line such as "PDF · Saved from lego.com" or
   "Link · rebrickable.com", "Remove") or the inline empty state. Then "Upload PDF", "Add link",
   "Save PDF from a link".
@@ -1044,7 +1045,7 @@ The mockups draw them inline from memory to match Tabler closely. In the build, 
 `search` · `chevron-down` menus, filter groups · `chevron-right` list rows, disclosures, next page ·
 `chevron-left` previous page · `selector` selects · `pencil` edit · `trash` Trash, Delete set ·
 `logout` Sign out · `map-pin` places · `eye`, `eye-off` password, hidden from kids ·
-`external-link` Find on LEGO.com · `link` Add link, a saved link · `file-text` a saved PDF ·
+`external-link` Find on LEGO.com · `device-mobile` Open in LEGO Builder · `link` Add link, a saved link · `file-text` a saved PDF ·
 `download` Export, Save PDF from a link, Import the catalog · `file-download` export formats ·
 `barcode` Scan a barcode · `adjustments-horizontal` Filters · `printer` Print · `refresh` Re-sync, Try again ·
 `alert-triangle` Missing pieces button, failed toast · `alert-circle` field and form errors ·

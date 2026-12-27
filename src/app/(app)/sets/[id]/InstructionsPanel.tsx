@@ -5,6 +5,7 @@ import { ActionIcon, Button, Modal, Progress, TextInput } from '@mantine/core';
 import {
   IconArrowDown,
   IconArrowUp,
+  IconDeviceMobile,
   IconDownload,
   IconExternalLink,
   IconFileText,
@@ -45,6 +46,8 @@ interface Props {
   maxMb: number;
   /** "Find on LEGO.com" and the like. */
   find: { label: string; href: string } | null;
+  /** Opens the set in the LEGO Builder app; null for other brands. */
+  builderHref: string | null;
 }
 
 type Dialog = 'upload' | 'link' | 'save' | { rename: InstructionView } | null;
@@ -81,7 +84,7 @@ const nameFromFile = (name: string) =>
     .replace(/[_-]+/g, ' ')
     .trim();
 
-export function InstructionsPanel({ setId, items, canEdit, maxMb, find }: Props) {
+export function InstructionsPanel({ setId, items, canEdit, maxMb, find, builderHref }: Props) {
   const [dialog, setDialog] = useState<Dialog>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -174,18 +177,35 @@ export function InstructionsPanel({ setId, items, canEdit, maxMb, find }: Props)
           Instructions
           {items.length > 0 && <small className={classes.count}> {items.length}</small>}
         </h2>
-        {find && (
-          <Button
-            component="a"
-            href={find.href}
-            target="_blank"
-            rel="noopener noreferrer"
-            variant="default"
-            size="compact-md"
-            leftSection={<IconExternalLink size={16} stroke={1.75} />}
-          >
-            {find.label}
-          </Button>
+        {(builderHref || find) && (
+          <div className={classes.makerLinks}>
+            {builderHref && (
+              <Button
+                component="a"
+                href={builderHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                variant="default"
+                size="compact-md"
+                leftSection={<IconDeviceMobile size={16} stroke={1.75} />}
+              >
+                Open in LEGO Builder
+              </Button>
+            )}
+            {find && (
+              <Button
+                component="a"
+                href={find.href}
+                target="_blank"
+                rel="noopener noreferrer"
+                variant="default"
+                size="compact-md"
+                leftSection={<IconExternalLink size={16} stroke={1.75} />}
+              >
+                {find.label}
+              </Button>
+            )}
+          </div>
         )}
       </div>
 

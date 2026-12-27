@@ -496,7 +496,9 @@ to be a chore. The rest of the run stays the same. Only step 3 changes:
 
 - Add by **uploading a PDF** or **adding a link**. For LEGO-brand sets, a "Find on LEGO.com"
   button opens LEGO's building-instructions page for the set number in a new tab (check the URL
-  pattern in Phase 6). There is no automatic scraping.
+  pattern in Phase 6). There is no automatic scraping. Next to it, "Open in LEGO Builder" links to
+  `https://lego.com/go/39/{set number}`, which the LEGO Builder app claims on phones and tablets
+  (without the app it goes to the app store).
 - Uploads go through a **route handler that streams the body to disk**
   (`DATA_DIR/instructions/<household>/<set>-<sha16>.pdf`), not a server action: PDFs are often 20
   to 150 MB, and server actions have a body-size limit. Checks: `%PDF-` magic bytes,

@@ -220,7 +220,7 @@ test.describe('instructions', () => {
     await expect(dialog.getByRole('alert')).toContainText('private network');
   });
 
-  test('INS-08 find-on-the-maker links: LEGO.com for LEGO sets, the brand site otherwise', async ({
+  test('INS-08 find-on-the-maker links: LEGO.com and the Builder app for LEGO sets, the brand site otherwise', async ({
     page,
     db,
   }) => {
@@ -232,6 +232,9 @@ test.describe('instructions', () => {
       'https://www.lego.com/service/buildinginstructions/10294',
     );
     await expect(find).toHaveAttribute('target', '_blank');
+    const builder = page.getByRole('link', { name: 'Open in LEGO Builder' });
+    await expect(builder).toHaveAttribute('href', 'https://lego.com/go/39/10294');
+    await expect(builder).toHaveAttribute('target', '_blank');
 
     const brandId = await db.brandId('Mould King');
     await db.sql`update brands set website_url = 'https://www.mouldking.example' where id = ${brandId}`;
@@ -241,6 +244,7 @@ test.describe('instructions', () => {
       'href',
       'https://www.mouldking.example',
     );
+    await expect(page.getByRole('link', { name: 'Open in LEGO Builder' })).toHaveCount(0);
     const none = await db.seedSet({ name: 'Plain', brand: 'NoSite' });
     await page.goto(`/sets/${none}`);
     await expect(page.getByRole('link', { name: /^Find on/ })).toHaveCount(0);
@@ -265,7 +269,7 @@ test.describe('instructions', () => {
     const b = await upload(hidden);
 
     await kidPage.goto(`/sets/${shown}`);
-    await expect(kidPage.getByRole('link', { name: 'Open' })).toBeVisible();
+    await expect(kidPage.getByRole('link', { name: 'Open', exact: true })).toBeVisible();
     for (const name of ['Upload PDF', 'Add link', 'Save PDF from a link', 'Remove']) {
       await expect(kidPage.getByRole('button', { name })).toHaveCount(0);
     }
