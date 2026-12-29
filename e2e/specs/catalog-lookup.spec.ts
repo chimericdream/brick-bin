@@ -233,6 +233,20 @@ test.describe('LEGO catalog lookup', () => {
     expect(unlinked!.rb_set_num).toBeNull();
   });
 
+  test('CATL-11 picking a set that is already in the library says so at once', async ({
+    page,
+    db,
+  }) => {
+    await db.seedCatalog();
+    await db.seedSet({ name: 'Big ship', setNumber: '10294' });
+    await page.goto('/sets/new');
+    await lookup(page).fill('titanic');
+    await page.getByRole('button', { name: /Titanic/ }).click();
+    await expect(page.getByRole('status').filter({ hasText: 'You already have' })).toContainText(
+      'You already have LEGO 10294, Big ship.',
+    );
+  });
+
   test('CATL-09 off-brand sets are not linked unless someone links them', async ({ page, db }) => {
     await db.seedCatalog();
     await page.goto('/sets/new');
