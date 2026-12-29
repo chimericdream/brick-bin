@@ -59,6 +59,20 @@ test.describe('adding sets', () => {
     await expect(page.getByRole('alert').filter({ hasText: /./ })).toContainText('retail price');
     expect(await db.count('sets')).toBe(0);
   });
+
+  test('SET-05 says a set is already here while it is being typed', async ({ page, db }) => {
+    const id = await db.seedSet({ name: 'Existing', setNumber: '42188' });
+    await page.goto('/sets/new');
+    const warning = page.getByRole('status').filter({ hasText: 'You already have' });
+    await page.getByLabel('Set number').fill('42188');
+    await expect(warning).toContainText('You already have LEGO 42188, Existing.');
+    await page.getByLabel('Set number').fill('4218');
+    await expect(warning).toHaveCount(0);
+    await page.getByLabel('Set number').fill('42188');
+    await choose(page, page, 'Brand', 'LEGO');
+    await warning.getByRole('link', { name: 'Open it to add another copy' }).click();
+    await expect(page).toHaveURL(new RegExp(`/sets/${id}$`));
+  });
 });
 
 test.describe('set detail and copies', () => {

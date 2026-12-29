@@ -1,4 +1,4 @@
-import { and, asc, eq, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 
 import { brands, copies, sets, themes } from '../db/schema';
@@ -75,6 +75,22 @@ export async function findSetByNumber(
       ),
     );
   return row ?? null;
+}
+
+export interface NumberedSet {
+  id: string;
+  name: string;
+  brandId: string;
+  setNumber: string;
+}
+
+/** Every visible set with a number, so the new-set form can say at once that one is already here. */
+export async function listSetNumbers(ctx: DataContext): Promise<NumberedSet[]> {
+  const rows = await ctx.db
+    .select({ id: sets.id, name: sets.name, brandId: sets.brandId, setNumber: sets.setNumber })
+    .from(sets)
+    .where(and(setVisibilityCondition(ctx), isNotNull(sets.setNumber)));
+  return rows as NumberedSet[];
 }
 
 async function assertRefs(ctx: DataContext, brandId: string, themeId: string | null) {

@@ -19,6 +19,7 @@ import { unstable_rethrow } from 'next/navigation';
 import { toastFailed } from '@/components/feedback/toast';
 import { Note } from '@/components/Note';
 import ui from '@/components/ui/ui.module.css';
+import type { NumberedSet } from '@/server/data/sets';
 
 import type { ActionState } from './actions';
 import { CatalogLookup, type CatalogHit } from './CatalogLookup';
@@ -57,6 +58,8 @@ interface Props {
   defaults?: SetDefaults;
   /** Catalog lookup: whether the catalog has been imported, and which brand is LEGO. */
   lookup?: { catalogReady: boolean; legoBrandId: string | null; canImport: boolean } | null;
+  /** Sets already in the library, to warn about while a new one is typed. */
+  existing?: NumberedSet[];
 }
 
 export function SetForm({
@@ -69,6 +72,7 @@ export function SetForm({
   tagSuggestions,
   defaults = {},
   lookup = null,
+  existing = [],
 }: Props) {
   // "Try again" on a failed save sends the same form again.
   const retry = useRef<((fd: FormData) => void) | null>(null);
@@ -108,6 +112,21 @@ export function SetForm({
       ? { ...defaults, name: scannedName }
       : defaults;
   const fieldsKey = picked?.setNum ?? scannedName ?? 'manual';
+  // Brand and number are controlled, so a set that is already here is named before saving.
+  const [brandId, setBrandId] = useState(defaults.brandId ?? null);
+  const [setNumber, setSetNumber] = useState(defaults.setNumber ?? '');
+  const number = setNumber.trim().toLowerCase();
+  // The server's rule on save. With no brand chosen yet, any brand with the number counts.
+  const matches =
+    number && !newBrand
+      ? existing.filter(
+          (s) =>
+            s.setNumber.toLowerCase() === number &&
+            (!brandId || s.brandId === brandId) &&
+            // The error from a failed save already names this one.
+            s.id !== state.duplicate?.id,
+        )
+      : [];
   // A link chosen or removed by hand. Kept apart from `picked`, so linking leaves the fields alone.
   const [manualLink, setManualLink] = useState<string | null | undefined>(undefined);
   const rbSetNum = manualLink === undefined ? d.rbSetNum : manualLink;
@@ -133,6 +152,20 @@ export function SetForm({
         </Note>
       )}
 
+      {matches.length > 0 && (
+        <div role="status">
+          <Note variant="mind">
+            {matches.map((s) => (
+              <div key={s.id}>
+                You already have {brands.find((b) => b.value === s.brandId)?.label}{' '}
+                <span className="app-mono">{s.setNumber}</span>, {s.name}.{' '}
+                <Link href={`/sets/${s.id}`}>Open it to add another copy</Link>.
+              </div>
+            ))}
+          </Note>
+        </div>
+      )}
+
       {creating && lookup && (
         <CatalogLookup
           catalogReady={lookup.catalogReady}
@@ -142,11 +175,15 @@ export function SetForm({
             setManualLink(undefined);
             setNewBrand(false);
             setPicked(h);
+            setBrandId(lookup.legoBrandId ?? defaults.brandId ?? null);
+            setSetNumber(h.number);
           }}
           onTitle={(t) => {
             setPicked(null);
             setManualLink(undefined);
             setScannedName(t);
+            setBrandId(defaults.brandId ?? null);
+            setSetNumber(defaults.setNumber ?? '');
           }}
         />
       )}
@@ -209,7 +246,8 @@ export function SetForm({
                   name="brandId"
                   label="Brand"
                   data={brands}
-                  defaultValue={d.brandId ?? null}
+                  value={brandId}
+                  onChange={setBrandId}
                   clearable
                   searchable
                   required
@@ -231,7 +269,8 @@ export function SetForm({
             label="Set number"
             description="As printed on the box. Optional for unnumbered kits."
             placeholder="10294"
-            defaultValue={d.setNumber ?? ''}
+            value={setNumber}
+            onChange={(e) => setSetNumber(e.currentTarget.value)}
             classNames={{ input: classes.mono }}
           />
         </div>
